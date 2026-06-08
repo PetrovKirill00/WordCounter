@@ -6,7 +6,7 @@ import (
 	"os"
 )
 
-func main() {
+func countFile() {
 	inputFileName := flag.String("input", "input.txt", "input file")
 	outputFileName := flag.String("output", "output.txt", "output file")
 	flag.Parse()
@@ -46,4 +46,8 @@ func main() {
 		fmt.Fprintln(os.Stderr, closeErr)
 		os.Exit(1)
 	}
+}
+
+func main() {
+	bootServer()
 }

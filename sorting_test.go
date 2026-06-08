@@ -33,7 +33,7 @@ func generateWordCounts(nTests, size int) [][]wordCount {
 		counts := make(map[string]int64, size)
 
 		for range size {
-			counts[allWords[rand.IntN(len(allWords))].word] += 1
+			counts[allWords[rand.IntN(len(allWords))].Word] += 1
 		}
 
 		sample := make([]wordCount, 0, len(counts))

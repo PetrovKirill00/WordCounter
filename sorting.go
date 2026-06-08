@@ -9,7 +9,7 @@ import (
 
 func standardSortWordCounts(counts []wordCount) []wordCount {
 	slices.SortFunc(counts, func(a, b wordCount) int {
-		return cmp.Compare(a.word, b.word)
+		return cmp.Compare(a.Word, b.Word)
 	})
 	return counts
 }
@@ -20,7 +20,7 @@ func insertionSort(inds []int, counts []wordCount) {
 		x := inds[i]
 		j := i - 1
 
-		for j >= 0 && counts[inds[j]].word > counts[x].word {
+		for j >= 0 && counts[inds[j]].Word > counts[x].Word {
 			inds[j+1] = inds[j]
 			j--
 		}
@@ -39,7 +39,7 @@ func merge(left, right []int, counts []wordCount) []int {
 	res := make([]int, 0, len(right)+len(left))
 	p1, p2 := 0, 0
 	for p1 < len(left) && p2 < len(right) {
-		if counts[left[p1]].word <= counts[right[p2]].word {
+		if counts[left[p1]].Word <= counts[right[p2]].Word {
 			res = append(res, left[p1])
 			p1++
 		} else {
@@ -150,10 +150,10 @@ func trieSort(counts []wordCount) []wordCount {
 	totalSymbols := 0
 	longest := 0
 	for _, wc := range counts {
-		totalSymbols += len(wc.word)
-		longest = max(longest, len(wc.word))
-		for i := range len(wc.word) {
-			uniqueSymbolsMap[wc.word[i]] = true
+		totalSymbols += len(wc.Word)
+		longest = max(longest, len(wc.Word))
+		for i := range len(wc.Word) {
+			uniqueSymbolsMap[wc.Word[i]] = true
 		}
 	}
 	uniqueSymbols := len(uniqueSymbolsMap)
@@ -178,8 +178,8 @@ func trieSort(counts []wordCount) []wordCount {
 	})
 	for _, wc := range counts {
 		cur := 0
-		for i := 0; i < len(wc.word); i++ {
-			index := symbolToIndex[wc.word[i]]
+		for i := 0; i < len(wc.Word); i++ {
+			index := symbolToIndex[wc.Word[i]]
 			if trie[cur].to[index] == 0 {
 				trie[cur].to[index] = len(trie)
 				trie = append(trie, trieNode{
@@ -189,7 +189,7 @@ func trieSort(counts []wordCount) []wordCount {
 			}
 			cur = trie[cur].to[index]
 		}
-		trie[cur].count += wc.count
+		trie[cur].count += wc.Count
 	}
 	counts = counts[:0]
 	prefix := make([]byte, 0, longest)

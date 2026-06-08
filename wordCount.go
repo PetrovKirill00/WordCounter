@@ -8,8 +8,8 @@ import (
 )
 
 type wordCount struct {
-	word  string
-	count int64
+	Word  string `json:"word"`
+	Count int64  `json:"count"`
 }
 
 func normalizeWord(word string) string {
@@ -43,8 +43,8 @@ func mapToWordCount(counts map[string]int64) []wordCount {
 	res := make([]wordCount, 0, len(counts))
 	for word, count := range counts {
 		res = append(res, wordCount{
-			word:  word,
-			count: count,
+			Word:  word,
+			Count: count,
 		})
 	}
 	return res
@@ -52,7 +52,7 @@ func mapToWordCount(counts map[string]int64) []wordCount {
 
 func writeWordCounts(pairs []wordCount, w io.Writer) error {
 	for _, pair := range pairs {
-		_, err := fmt.Fprintf(w, "%s: %d\n", pair.word, pair.count)
+		_, err := fmt.Fprintf(w, "%s: %d\n", pair.Word, pair.Count)
 		if err != nil {
 			return err
 		}
