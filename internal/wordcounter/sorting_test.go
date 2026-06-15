@@ -1,4 +1,4 @@
-package main
+package wordcounter
 
 import (
 	"fmt"
@@ -9,25 +9,25 @@ import (
 	"testing"
 )
 
-const inputFilename = "allWords.txt"
+const inputFilename = "testdata/allWords.txt"
 
-var getAllWords = sync.OnceValue(func() []wordCount {
+var getAllWords = sync.OnceValue(func() []WordCount {
 	fmt.Fprintln(os.Stderr, "Parsing input text file")
 	inputFile, err := os.Open(inputFilename)
 	if err != nil {
 		panic(err)
 	}
 	defer inputFile.Close()
-	mp, err := countWords(inputFile)
+	mp, err := CountWords(inputFile)
 	if err != nil {
 		panic(err)
 	}
 	fmt.Fprintln(os.Stderr, "Finished parsing")
-	return mapToWordCount(mp)
+	return MapToWordCount(mp)
 })
 
-func generateWordCounts(nTests, size int) [][]wordCount {
-	res := make([][]wordCount, 0, nTests)
+func generateWordCounts(nTests, size int) [][]WordCount {
+	res := make([][]WordCount, 0, nTests)
 	allWords := getAllWords()
 	for range nTests {
 		counts := make(map[string]int64, size)
@@ -36,9 +36,9 @@ func generateWordCounts(nTests, size int) [][]wordCount {
 			counts[allWords[rand.IntN(len(allWords))].Word] += 1
 		}
 
-		sample := make([]wordCount, 0, len(counts))
+		sample := make([]WordCount, 0, len(counts))
 		for word, cnt := range counts {
-			sample = append(sample, wordCount{word, cnt})
+			sample = append(sample, WordCount{word, cnt})
 		}
 
 		res = append(res, sample)
@@ -46,13 +46,13 @@ func generateWordCounts(nTests, size int) [][]wordCount {
 	return res
 }
 
-var getTests = sync.OnceValue(func() [][]wordCount {
+var getTests = sync.OnceValue(func() [][]WordCount {
 	const nTests = 10
 	const size = 5_000
 	return generateWordCounts(nTests, size)
 })
 
-var getBenchmarks = sync.OnceValue(func() [][]wordCount {
+var getBenchmarks = sync.OnceValue(func() [][]WordCount {
 	const nBenchmarks = 200
 	const size = 500_000
 	fmt.Fprintln(os.Stderr, "Generating benchmarks")
@@ -61,11 +61,11 @@ var getBenchmarks = sync.OnceValue(func() [][]wordCount {
 	return benchmarks
 })
 
-func testSingle(t *testing.T, sample []wordCount, sortFunc func([]wordCount) []wordCount) {
+func testSingle(t *testing.T, sample []WordCount, sortFunc func([]WordCount) []WordCount) {
 	t.Helper()
 
 	data1 := slices.Clone(sample)
-	correct := standardSortWordCounts(data1)
+	correct := StandardSortWordCounts(data1)
 
 	data2 := slices.Clone(sample)
 	mine := sortFunc(data2)
@@ -75,7 +75,7 @@ func testSingle(t *testing.T, sample []wordCount, sortFunc func([]wordCount) []w
 	}
 }
 
-func testSort(t *testing.T, sortFunc func([]wordCount) []wordCount) {
+func testSort(t *testing.T, sortFunc func([]WordCount) []WordCount) {
 	tests := getTests()
 	for _, sample := range tests {
 		testSingle(t, sample, sortFunc)
@@ -85,18 +85,18 @@ func testSort(t *testing.T, sortFunc func([]wordCount) []wordCount) {
 }
 
 func TestSequentialMergeSort(t *testing.T) {
-	testSort(t, sequentialMergeSort)
+	testSort(t, SequentialMergeSort)
 }
 
 func TestParallelMergeSort(t *testing.T) {
-	testSort(t, parallelMergeSort)
+	testSort(t, ParallelMergeSort)
 }
 
 func TestTrieSort(t *testing.T) {
-	testSort(t, trieSort)
+	testSort(t, TrieSort)
 }
 
-var benchmarkSink []wordCount
+var benchmarkSink []WordCount
 
 func BenchmarkStandardSort(b *testing.B) {
 	benchmarks := getBenchmarks()
@@ -110,7 +110,7 @@ func BenchmarkStandardSort(b *testing.B) {
 			data := slices.Clone(sample)
 			b.StartTimer()
 
-			benchmarkSink = standardSortWordCounts(data)
+			benchmarkSink = StandardSortWordCounts(data)
 		}
 	}
 
@@ -200,7 +200,7 @@ func BenchmarkTrieSort(b *testing.B) {
 			data := slices.Clone(sample)
 			b.StartTimer()
 
-			benchmarkSink = trieSort(data)
+			benchmarkSink = TrieSort(data)
 		}
 	}
 

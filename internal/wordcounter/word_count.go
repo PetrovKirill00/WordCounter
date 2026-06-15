@@ -1,4 +1,4 @@
-package main
+package wordcounter
 
 import (
 	"fmt"
@@ -7,17 +7,17 @@ import (
 	"unicode"
 )
 
-type wordCount struct {
+type WordCount struct {
 	Word  string `json:"word"`
 	Count int64  `json:"count"`
 }
 
-func normalizeWord(word string) string {
+func NormalizeWord(word string) string {
 	word = strings.TrimFunc(word, unicode.IsPunct)
 	return strings.ToLower(word)
 }
 
-func countWords(r io.Reader) (map[string]int64, error) {
+func CountWords(r io.Reader) (map[string]int64, error) {
 	counts := make(map[string]int64)
 
 	var word string
@@ -30,19 +30,20 @@ func countWords(r io.Reader) (map[string]int64, error) {
 			return nil, err
 		}
 
-		word = normalizeWord(word)
+		word = NormalizeWord(word)
 		if word == "" {
 			continue
 		}
 		counts[word]++
 	}
+
 	return counts, nil
 }
 
-func mapToWordCount(counts map[string]int64) []wordCount {
-	res := make([]wordCount, 0, len(counts))
+func MapToWordCount(counts map[string]int64) []WordCount {
+	res := make([]WordCount, 0, len(counts))
 	for word, count := range counts {
-		res = append(res, wordCount{
+		res = append(res, WordCount{
 			Word:  word,
 			Count: count,
 		})
@@ -50,7 +51,7 @@ func mapToWordCount(counts map[string]int64) []wordCount {
 	return res
 }
 
-func writeWordCounts(pairs []wordCount, w io.Writer) error {
+func WriteWordCounts(pairs []WordCount, w io.Writer) error {
 	for _, pair := range pairs {
 		_, err := fmt.Fprintf(w, "%s: %d\n", pair.Word, pair.Count)
 		if err != nil {

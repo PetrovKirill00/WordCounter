@@ -1,3 +1,0 @@
-cheburek: 1
-kek: 3
-lol: 1

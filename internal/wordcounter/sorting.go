@@ -1,4 +1,4 @@
-package main
+package wordcounter
 
 import (
 	"cmp"
@@ -7,15 +7,15 @@ import (
 	"sync"
 )
 
-func standardSortWordCounts(counts []wordCount) []wordCount {
-	slices.SortFunc(counts, func(a, b wordCount) int {
+func StandardSortWordCounts(counts []WordCount) []WordCount {
+	slices.SortFunc(counts, func(a, b WordCount) int {
 		return cmp.Compare(a.Word, b.Word)
 	})
 	return counts
 }
 
 // insertionSort sorts inplace slice of indices
-func insertionSort(inds []int, counts []wordCount) {
+func insertionSort(inds []int, counts []WordCount) {
 	for i := 1; i < len(inds); i++ {
 		x := inds[i]
 		j := i - 1
@@ -30,12 +30,12 @@ func insertionSort(inds []int, counts []wordCount) {
 
 const bestSequentialMergeSortInsertionSize = 19
 
-func sequentialMergeSort(counts []wordCount) []wordCount {
+func SequentialMergeSort(counts []WordCount) []WordCount {
 	return mergeSortInsertionSize(counts, bestSequentialMergeSortInsertionSize)
 }
 
 // merge merges two sorted slices into one
-func merge(left, right []int, counts []wordCount) []int {
+func merge(left, right []int, counts []WordCount) []int {
 	res := make([]int, 0, len(right)+len(left))
 	p1, p2 := 0, 0
 	for p1 < len(left) && p2 < len(right) {
@@ -58,7 +58,7 @@ func merge(left, right []int, counts []wordCount) []int {
 	return res
 }
 
-func mergeSortInsertionSize(counts []wordCount, insertionSize int) []wordCount {
+func mergeSortInsertionSize(counts []WordCount, insertionSize int) []WordCount {
 	n := len(counts)
 	inds := make([]int, 0, n)
 	for i := range counts {
@@ -77,7 +77,7 @@ func mergeSortInsertionSize(counts []wordCount, insertionSize int) []wordCount {
 		return merge(left, right, counts)
 	}
 	inds = mergeSort(0, n)
-	res := make([]wordCount, n)
+	res := make([]WordCount, n)
 	for i, ind := range inds {
 		res[i] = counts[ind]
 	}
@@ -87,11 +87,11 @@ func mergeSortInsertionSize(counts []wordCount, insertionSize int) []wordCount {
 const bestParallelMergeSortInsertionSize = 75
 const bestParallelSize = 27_000
 
-func parallelMergeSort(counts []wordCount) []wordCount {
+func ParallelMergeSort(counts []WordCount) []WordCount {
 	return parallelMergeSortParallelSize(counts, bestParallelMergeSortInsertionSize, bestParallelSize)
 }
 
-func parallelMergeSortParallelSize(counts []wordCount, insertionSize, parallelSize int) []wordCount {
+func parallelMergeSortParallelSize(counts []WordCount, insertionSize, parallelSize int) []WordCount {
 	workers := runtime.GOMAXPROCS(0) - 1
 	if workers < 0 {
 		workers = 0
@@ -138,14 +138,14 @@ func parallelMergeSortParallelSize(counts []wordCount, insertionSize, parallelSi
 		return merge(left, right, counts)
 	}
 	inds = mergeSort(0, n)
-	res := make([]wordCount, n)
+	res := make([]WordCount, n)
 	for i, ind := range inds {
 		res[i] = counts[ind]
 	}
 	return res
 }
 
-func trieSort(counts []wordCount) []wordCount {
+func TrieSort(counts []WordCount) []WordCount {
 	uniqueSymbolsMap := make(map[byte]bool, 64)
 	totalSymbols := 0
 	longest := 0
@@ -196,7 +196,7 @@ func trieSort(counts []wordCount) []wordCount {
 	var rec func(int)
 	rec = func(cur int) {
 		if trie[cur].count > 0 {
-			counts = append(counts, wordCount{
+			counts = append(counts, WordCount{
 				string(prefix),
 				trie[cur].count,
 			})

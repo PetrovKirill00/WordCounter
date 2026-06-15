@@ -1,6 +1,9 @@
-package main
+package httpserver
 
 import (
+	"WordCounter/internal/storage"
+	"WordCounter/internal/wordcounter"
+	"context"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -50,9 +53,39 @@ func doGetCountRequest(t *testing.T, server *httptest.Server) []byte {
 	return bytes
 }
 
+type fakeStore struct {
+	counts map[string]int64
+}
+
+func newFakeStore() *fakeStore {
+	return &fakeStore{
+		counts: make(map[string]int64),
+	}
+}
+
+func (s *fakeStore) AddCountBatch(ctx context.Context, params storage.AddCountBatchParams) (int64, error) {
+	for _, item := range params.Items {
+		s.counts[item.Word] += item.Delta
+	}
+	return 1, nil
+}
+
+func (s *fakeStore) ListCounts(ctx context.Context) ([]wordcounter.WordCount, error) {
+	result := make([]wordcounter.WordCount, 0, len(s.counts))
+
+	for word, count := range s.counts {
+		result = append(result, wordcounter.WordCount{
+			Word:  word,
+			Count: count,
+		})
+	}
+
+	return wordcounter.StandardSortWordCounts(result), nil
+}
+
 func TestCountPlain(t *testing.T) {
-	storage := NewMemoryStorage()
-	server := httptest.NewServer(myNewHandler(storage))
+	store := newFakeStore()
+	server := httptest.NewServer(NewHandler(store))
 	defer server.Close()
 
 	doPostRequest(
@@ -71,8 +104,8 @@ func TestCountPlain(t *testing.T) {
 }
 
 func TestCountJSON(t *testing.T) {
-	storage := NewMemoryStorage()
-	server := httptest.NewServer(myNewHandler(storage))
+	store := newFakeStore()
+	server := httptest.NewServer(NewHandler(store))
 	defer server.Close()
 
 	doPostRequest(
@@ -91,8 +124,8 @@ func TestCountJSON(t *testing.T) {
 }
 
 func TestCountMultipleRequests(t *testing.T) {
-	storage := NewMemoryStorage()
-	server := httptest.NewServer(myNewHandler(storage))
+	store := newFakeStore()
+	server := httptest.NewServer(NewHandler(store))
 	defer server.Close()
 
 	doPostRequest(
