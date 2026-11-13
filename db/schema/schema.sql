@@ -4,22 +4,32 @@ CREATE TABLE word_counts (
   definition text,
 
   CONSTRAINT pk_word_counts PRIMARY KEY (word),
-  CONSTRAINT chk_word_counts_word_non_empty
-    CHECK (length(btrim(word)) > 0),
-  CONSTRAINT chk_word_counts_count_non_negative
-    CHECK (count >= 0)
+  CONSTRAINT chk_word_counts_word_non_empty CHECK (length(btrim(word)) > 0),
+  CONSTRAINT chk_word_counts_count_non_negative CHECK (count >= 0)
+);
+
+CREATE TABLE roles (
+  id smallserial PRIMARY KEY,
+  code text UNIQUE NOT NULL,
+  display_name text NOT NULL,
+  CONSTRAINT chk_roles_code_non_empty CHECK (length(btrim(code)) > 0),
+  CONSTRAINT chk_roles_display_name_non_empty CHECK (length(btrim(display_name)) > 0)
 );
 
 CREATE TABLE clients (
   name text,
   is_active boolean NOT NULL DEFAULT false,
   password_hash text NOT NULL,
+  role_id smallint NOT NULL,
 
   CONSTRAINT pk_clients PRIMARY KEY (name),
-  CONSTRAINT chk_clients_name_non_empty
-    CHECK (length(btrim(name)) > 0),
-  CONSTRAINT chk_clients_password_hash_non_empty
-    CHECK (length(btrim(password_hash)) > 0)
+  CONSTRAINT chk_clients_name_non_empty CHECK (length(btrim(name)) > 0),
+  CONSTRAINT chk_clients_password_hash_non_empty CHECK (length(btrim(password_hash)) > 0),
+  CONSTRAINT fk_clients_role_id
+    FOREIGN KEY (role_id)
+    REFERENCES roles (id)
+    ON UPDATE CASCADE
+    ON DELETE RESTRICT
 );
 
 CREATE TABLE count_batches (

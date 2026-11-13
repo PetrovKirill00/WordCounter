@@ -13,7 +13,8 @@ const getClient = `-- name: GetClient :one
 SELECT
 	name,
 	is_active,
-	password_hash
+	password_hash,
+	role_id
 FROM clients
 WHERE name = $1
 `
@@ -21,6 +22,11 @@ WHERE name = $1
 func (q *Queries) GetClient(ctx context.Context, name string) (Client, error) {
 	row := q.db.QueryRow(ctx, getClient, name)
 	var i Client
-	err := row.Scan(&i.Name, &i.IsActive, &i.PasswordHash)
+	err := row.Scan(
+		&i.Name,
+		&i.IsActive,
+		&i.PasswordHash,
+		&i.RoleID,
+	)
 	return i, err
 }

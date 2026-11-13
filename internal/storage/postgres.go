@@ -8,11 +8,15 @@ import (
 	"strings"
 	"time"
 
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"WordCounter/internal/database"
 )
+
+var ErrNotFound = errors.New("not found")
 
 type PostgresStorage struct {
 	pool    *pgxpool.Pool
@@ -147,6 +151,17 @@ func (s *PostgresStorage) AddCountBatch(ctx context.Context, params AddCountBatc
 	return batchID, nil
 }
 
+func (s *PostgresStorage) GetWordCount(ctx context.Context, word string) (database.WordCount, error) {
+	if word == "" {
+		return database.WordCount{}, errors.New("word is empty")
+	}
+	result, err := s.queries.GetWordCount(ctx, word)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return database.WordCount{}, ErrNotFound
+	}
+	return result, err
+}
+
 func (s *PostgresStorage) DeleteWordCompletely(ctx context.Context, word string) error {
 	if word == "" {
 		return errors.New("word is empty")
@@ -214,4 +229,88 @@ func (s *PostgresStorage) ListCounts(ctx context.Context) ([]wordcounter.WordCou
 		})
 	}
 	return result, nil
+}
+
+var ErrClientAlreadyExists = errors.New("this client already exists")
+
+func (s *PostgresStorage) CreateClient(ctx context.Context, clientName, password string) error {
+	if clientName == "" {
+		return errors.New("empty client name")
+	}
+	if password == "" {
+		return errors.New("password is empty")
+	}
+	hash, err := hashPassword(password)
+	if err != nil {
+		return err
+	}
+	id, err := s.queries.GetRoleIDByCode(ctx, "crawler")
+	if err != nil {
+		return err
+	}
+	cp := database.CreateClientParams{
+		Name:         clientName,
+		IsActive:     false,
+		PasswordHash: hash,
+		RoleID:       id,
+	}
+	err = s.queries.CreateClient(ctx, cp)
+
+	var pgErr *pgconn.PgError
+
+	if errors.As(err, &pgErr) && pgErr.Code == "23505" {
+		return ErrClientAlreadyExists
+	}
+	return err
+}
+
+var ErrInvalidCredentials = errors.New("invalid credentials")
+
+func (s *PostgresStorage) AuthenticateClient(ctx context.Context, clientName, password string) (string, error) {
+	cli, err := s.queries.GetClient(ctx, clientName)
+	if errors.Is(err, pgx.ErrNoRows) {
+		// Если клиент не найден
+		return "", ErrInvalidCredentials
+	}
+	if err != nil {
+		return "", err
+	}
+	if !checkPassword(password, cli.PasswordHash) {
+		return "", ErrInvalidCredentials
+	}
+	if !cli.IsActive {
+		return "", ErrInvalidCredentials
+	}
+	rc, err := s.queries.GetRoleCodeByID(ctx, cli.RoleID)
+	if err != nil {
+		return "", err
+	}
+	return rc, nil
+}
+
+var ErrClientNotFound = errors.New("client not found")
+
+func (s *PostgresStorage) SetClientActive(ctx context.Context, clientName string, isActive bool) error {
+	if clientName == "" {
+		return errors.New("empty client name")
+	}
+	cp := database.SetClientActiveParams{
+		Name:     clientName,
+		IsActive: isActive,
+	}
+	rowsAffected, err := s.queries.SetClientActive(ctx, cp)
+
+	if err != nil {
+		return err
+	}
+
+	if rowsAffected == 0 {
+		return ErrClientNotFound
+	}
+
+	return nil
+}
+
+func (s *PostgresStorage) ListClients(ctx context.Context) ([]database.ListClientsRow, error) {
+	return s.queries.ListClients(ctx)
 }

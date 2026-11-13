@@ -35,10 +35,15 @@ func TestPostgresStorageAddCountBatch(t *testing.T) {
 	word2 := fmt.Sprintf("server%d", suffix)
 	url := fmt.Sprintf("https://example.com/%d", suffix)
 
+	roleId, err := queries.GetRoleIDByCode(ctx, "crawler")
+	if err != nil {
+		t.Fatal(err)
+	}
 	err = queries.CreateClient(ctx, database.CreateClientParams{
 		Name:         clientName,
 		IsActive:     true,
 		PasswordHash: "test_hash",
+		RoleID:       roleId,
 	})
 	if err != nil {
 		t.Fatal(err)

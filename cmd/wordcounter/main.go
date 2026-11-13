@@ -14,7 +14,7 @@ import (
 func main() {
 	databaseURL := os.Getenv("WORDCOUNT_DATABASE_URL")
 	if databaseURL == "" {
-		fmt.Fprintln(os.Stderr, "WORDCOUNT_DATABASE_RUL is not set")
+		fmt.Fprintln(os.Stderr, "WORDCOUNT_DATABASE_URL is not set")
 		fmt.Fprintln(os.Stderr, "use $env:WORDCOUNT_DATABASE_URL = \"postgres://postgres:YOUR_PASSWORD@localhost:5432/word_count?sslmode=disable\"")
 		os.Exit(1)
 	}

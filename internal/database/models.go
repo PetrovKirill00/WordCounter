@@ -12,6 +12,7 @@ type Client struct {
 	Name         string
 	IsActive     bool
 	PasswordHash string
+	RoleID       int16
 }
 
 type CountBatch struct {
@@ -25,6 +26,12 @@ type CountBatchItem struct {
 	BatchID int64
 	Word    string
 	Delta   int64
+}
+
+type Role struct {
+	ID          int16
+	Code        string
+	DisplayName string
 }
 
 type WordCount struct {

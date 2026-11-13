@@ -13,12 +13,14 @@ const createClient = `-- name: CreateClient :exec
 INSERT INTO clients(
 	name,
 	is_active,
-	password_hash
+	password_hash,
+	role_id
 )
 VALUES (
 	$1,
 	$2,
-	$3
+	$3,
+	$4
 )
 `
 
@@ -26,9 +28,15 @@ type CreateClientParams struct {
 	Name         string
 	IsActive     bool
 	PasswordHash string
+	RoleID       int16
 }
 
 func (q *Queries) CreateClient(ctx context.Context, arg CreateClientParams) error {
-	_, err := q.db.Exec(ctx, createClient, arg.Name, arg.IsActive, arg.PasswordHash)
+	_, err := q.db.Exec(ctx, createClient,
+		arg.Name,
+		arg.IsActive,
+		arg.PasswordHash,
+		arg.RoleID,
+	)
 	return err
 }

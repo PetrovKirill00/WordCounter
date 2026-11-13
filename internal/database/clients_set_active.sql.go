@@ -9,7 +9,7 @@ import (
 	"context"
 )
 
-const setClientActive = `-- name: SetClientActive :exec
+const setClientActive = `-- name: SetClientActive :execrows
 UPDATE clients
 SET is_active = $1
 WHERE name = $2
@@ -20,7 +20,10 @@ type SetClientActiveParams struct {
 	Name     string
 }
 
-func (q *Queries) SetClientActive(ctx context.Context, arg SetClientActiveParams) error {
-	_, err := q.db.Exec(ctx, setClientActive, arg.IsActive, arg.Name)
-	return err
+func (q *Queries) SetClientActive(ctx context.Context, arg SetClientActiveParams) (int64, error) {
+	result, err := q.db.Exec(ctx, setClientActive, arg.IsActive, arg.Name)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
