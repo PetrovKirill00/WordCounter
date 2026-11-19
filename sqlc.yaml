@@ -1,12 +1,12 @@
+
 version: "2"
+
 sql:
   - engine: "postgresql"
-    schema: "db/schema/schema.sql"
-    queries:
-      - "db/queries/business"
-      - "db/queries/crud"
+    schema: "migrations"
+    queries: "db/queries"
     gen:
       go:
-        package: "database"
-        out: "internal/database"
+        package: "db"
+        out: "internal/db"
         sql_package: "pgx/v5"

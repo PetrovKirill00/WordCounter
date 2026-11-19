@@ -1,0 +1,71 @@
+
+syntax = "proto3";
+
+package wordcount.v1;
+
+option go_package = "github.com/PetrovKirill00/WordCounter/gen/go/wordcount/v1;wordcountv1";
+
+import "google/protobuf/timestamp.proto";
+
+// Сервис для взаимодействия crawler'ов
+// с центральным сервером WordCount.
+service WordCountService {
+
+  // Попытка зарезервировать URL.
+  rpc AcquireURL(AcquireURLRequest)
+      returns (AcquireURLResponse);
+
+  // Продление действующей аренды.
+  rpc RenewLease(RenewLeaseRequest)
+      returns (RenewLeaseResponse);
+
+  // Отправка результатов обработки страницы.
+  rpc SubmitResult(SubmitResultRequest)
+      returns (SubmitResultResponse);
+}
+
+// ---------- AcquireURL ----------
+
+message AcquireURLRequest {
+  string crawler_id = 1;
+  string url = 2;
+}
+
+enum AcquireURLStatus {
+  ACQUIRE_URL_STATUS_UNSPECIFIED = 0;
+  ACQUIRE_URL_STATUS_ACQUIRED = 1;
+  ACQUIRE_URL_STATUS_BUSY = 2;
+  ACQUIRE_URL_STATUS_COMPLETED = 3;
+}
+
+message AcquireURLResponse {
+  AcquireURLStatus status = 1;
+  string lease_id = 2;
+  google.protobuf.Timestamp expires_at = 3;
+}
+
+// ---------- RenewLease ----------
+
+message RenewLeaseRequest {
+  string crawler_id = 1;
+  string url = 2;
+  string lease_id = 3;
+}
+
+message RenewLeaseResponse {
+  google.protobuf.Timestamp expires_at = 1;
+}
+
+// ---------- SubmitResult ----------
+
+message SubmitResultRequest {
+  string crawler_id = 1;
+  string url = 2;
+  string lease_id = 3;
+
+  // Слово -> количество вхождений.
+  // Количество каждого слова должно быть строго положительным (> 0)
+  map<string, int64> word_counts = 4;
+}
+
+message SubmitResultResponse {}

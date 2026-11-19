@@ -1,13 +1,14 @@
+
 {
     "version": "0.2.0",
     "configurations": [
         {
-            "name": "WordCounter",
+            "name": "WordCounter gRPC Server",
             "type": "go",
             "request": "launch",
             "mode": "debug",
-            "program": "${workspaceFolder}/cmd/wordcounter",
-            "envFile": "${workspaceFolder}/.env.local"
+            "program": "${workspaceFolder}/cmd/server",
+            "envFile": "${workspaceFolder}/.env.local",
         }
     ]
 }
