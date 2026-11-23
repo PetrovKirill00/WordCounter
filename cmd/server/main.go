@@ -18,9 +18,9 @@ import (
 func main() {
 
 	// Получаем строку подключения к PostgreSQL
-	databaseURL := os.Getenv("WORDCOUNT_DATABASE_URL")
+	databaseURL := os.Getenv("WORDCOUNT_TEST_DATABASE_URL")
 	if databaseURL == "" {
-		log.Fatal("WORDCOUNT_DATABASE_URL is not set")
+		log.Fatal("WORDCOUNT_TEST_DATABASE_URL is not set")
 	}
 
 	// Корректное завершение по ctrl+c
