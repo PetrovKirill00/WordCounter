@@ -15,7 +15,7 @@ type TokenCredentials struct {
 var _ credentials.PerRPCCredentials = (*TokenCredentials)(nil)
 
 func NewTokenCredentials(token string) (*TokenCredentials, error) {
-	if len(token) != 64 {
+	if len(token) != tokenHexLength {
 		return nil, fmt.Errorf("invalid token length")
 	}
 
@@ -33,7 +33,7 @@ func (c *TokenCredentials) GetRequestMetadata(
 	uri ...string,
 ) (map[string]string, error) {
 	return map[string]string{
-		"authorization": "Bearer " + c.token,
+		authorizationKey: bearerPrefix + c.token,
 	}, nil
 }
 

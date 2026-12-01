@@ -11,15 +11,12 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-)
 
-const (
-	tokenSize = 32
-	tokenDir  = "token_hashes"
+	"github.com/PetrovKirill00/WordCounter/internal/auth"
 )
 
 func generateToken() (string, error) {
-	var data [tokenSize]byte
+	var data [auth.TokenSize]byte
 
 	_, err := rand.Read(data[:])
 	if err != nil {
@@ -32,7 +29,7 @@ func generateToken() (string, error) {
 func saveTokenHash(
 	dir string,
 	crawlerID string,
-	hash [32]byte,
+	hash [sha256.Size]byte,
 ) (string, error) {
 	// Создаём директорию для хешей.
 	if err := os.MkdirAll(dir, 0700); err != nil {
@@ -41,7 +38,7 @@ func saveTokenHash(
 
 	path := filepath.Join(
 		dir,
-		crawlerID+".sha256",
+		crawlerID+auth.TokenHashExtension,
 	)
 
 	// Создаём временный файл.
@@ -89,7 +86,7 @@ func main() {
 	flag.Parse()
 
 	matched, err := regexp.MatchString(
-		`^crawler-[0-9]{3}$`,
+		auth.CrawlerIDPattern,
 		*crawlerID,
 	)
 	if err != nil {
@@ -107,7 +104,7 @@ func main() {
 	hash := sha256.Sum256([]byte(token))
 
 	path, err := saveTokenHash(
-		tokenDir,
+		auth.DefaultTokenHashDir,
 		*crawlerID,
 		hash,
 	)

@@ -72,7 +72,7 @@ func main() {
 		log.Fatalf("couldn't read certs: %v", err)
 	}
 
-	authenticator, err := auth.NewAuthenticator("token_hashes")
+	authenticator, err := auth.NewAuthenticator(auth.DefaultTokenHashDir)
 	if err != nil {
 		log.Fatalf("create authenticator: %v", err)
 	}
@@ -101,7 +101,7 @@ func main() {
 	}()
 
 	// Говорим, что сервер запущен
-	log.Println("gRPC server listening on 127.0.0.1:50051")
+	log.Printf("gRPC server listening on %s", listenAddr)
 
 	if err := grpcServer.Serve(lis); err != nil {
 		log.Fatalf("gRPC server failed: %v", err)

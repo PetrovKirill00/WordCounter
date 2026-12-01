@@ -30,7 +30,7 @@ func (a *Authenticator) UnaryInterceptor(
 	}
 
 	// 2. Получаем заголовок authorization.
-	values := md.Get("authorization")
+	values := md.Get(authorizationKey)
 
 	if len(values) != 1 {
 		return nil, status.Error(
@@ -42,7 +42,7 @@ func (a *Authenticator) UnaryInterceptor(
 	// 3. Извлекаем токен.
 	token, ok := strings.CutPrefix(
 		values[0],
-		"Bearer ",
+		bearerPrefix,
 	)
 
 	if !ok || token == "" {

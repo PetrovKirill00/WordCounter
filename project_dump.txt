@@ -6,6 +6,8 @@
 /certs/
 /token_hashes/
 /tokens/
+project_dump.txt
+
 
 ================================================================================
 
@@ -52,16 +54,27 @@ import (
 	"google.golang.org/grpc/credentials"
 )
 
+const (
+	defaultServerAddr   = "127.0.0.1:50051"
+	defaultTLSCert      = "certs/server.crt"
+	defaultMaxFrontier  = 10000
+	defaultMaxSeen      = 100000
+	defaultSeedEndpoint = "https://en.wikipedia.org/w/api.php"
+	defaultUserAgent    = "WordCount kosyanip@gmail.com"
+
+	defaultHTTPRequestInterval = 5 * time.Second
+)
+
 func main() {
 	id := flag.String("id", "", "crawler id")
-	server := flag.String("server", "127.0.0.1:50051", "server address")
-	tlsCert := flag.String("tls-cert", "certs/server.crt", "tls certificate")
+	server := flag.String("server", defaultServerAddr, "server address")
+	tlsCert := flag.String("tls-cert", defaultTLSCert, "tls certificate")
 
-	maxFrontier := flag.Int("max-frontier", 10000, "maximum frontier size")
-	maxSeen := flag.Int("max-seen", 100000, "hashset size")
+	maxFrontier := flag.Int("max-frontier", defaultMaxFrontier, "maximum frontier size")
+	maxSeen := flag.Int("max-seen", defaultMaxSeen, "hashset size")
 
-	seedEndpoint := flag.String("seed-endpoint", "https://en.wikipedia.org/w/api.php", "seed provider")
-	userAgent := flag.String("user-agent", "WordCount kosyanip@gmail.com", "user agent")
+	seedEndpoint := flag.String("seed-endpoint", defaultSeedEndpoint, "seed provider")
+	userAgent := flag.String("user-agent", defaultUserAgent, "user agent")
 
 	tokenFile := flag.String("token-file", "", "path to crawler token file")
 
@@ -114,7 +127,7 @@ func main() {
 	grpcClient := pb.NewWordCountServiceClient(conn)
 
 	transport, err := crawler.NewRateLimitedTransport(
-		5 * time.Second,
+		defaultHTTPRequestInterval,
 	)
 	if err != nil {
 		log.Fatalf("create HTTP transport: %v", err)
@@ -306,12 +319,22 @@ import (
 	"google.golang.org/grpc/credentials"
 )
 
+const (
+	databaseURLEnv = "WORDCOUNT_TEST_DATABASE_URL"
+	listenAddr     = "127.0.0.1:50051"
+	tlsCertPath    = "certs/server.crt"
+	tlsKeyPath     = "certs/server.key"
+
+	tokenReloadInterval       = 5 * time.Second
+	leaseSeconds        int32 = 60
+)
+
 func main() {
 
 	// Получаем строку подключения к PostgreSQL
-	databaseURL := os.Getenv("WORDCOUNT_TEST_DATABASE_URL")
+	databaseURL := os.Getenv(databaseURLEnv)
 	if databaseURL == "" {
-		log.Fatal("WORDCOUNT_TEST_DATABASE_URL is not set")
+		log.Fatal(databaseURLEnv + " is not set")
 	}
 
 	// Корректное завершение по ctrl+c
@@ -337,14 +360,14 @@ func main() {
 	store := storage.NewPostgresStorage(pool)
 
 	// Пока разрешаем только локальные подключения
-	lis, err := net.Listen("tcp", "127.0.0.1:50051")
+	lis, err := net.Listen("tcp", listenAddr)
 	if err != nil {
 		log.Fatalf("failed to listen: %v", err)
 	}
 
 	tlsCredentials, err := credentials.NewServerTLSFromFile(
-		"certs/server.crt",
-		"certs/server.key",
+		tlsCertPath,
+		tlsKeyPath,
 	)
 	if err != nil {
 		log.Fatalf("couldn't read certs: %v", err)
@@ -354,7 +377,7 @@ func main() {
 	if err != nil {
 		log.Fatalf("create authenticator: %v", err)
 	}
-	go authenticator.Run(ctx, 5*time.Second)
+	go authenticator.Run(ctx, tokenReloadInterval)
 
 	grpcServer := grpc.NewServer(
 		grpc.Creds(tlsCredentials),
@@ -364,9 +387,6 @@ func main() {
 	)
 	log.Println("TLS is ON")
 	log.Println("Crawler authentication is ON")
-
-	// Время продолжительности аренды для локального тестирования
-	const leaseSeconds int32 = 60
 
 	wordCountServer := server.New(store, leaseSeconds)
 
@@ -1769,6 +1789,26 @@ func (a *Authenticator) Authenticate(
 
 ================================================================================
 
+.\internal\auth\constants.go:
+
+package auth
+
+const (
+	// Количество случайных байт до кодирования в HEX.
+	TokenSize = 32
+
+	DefaultTokenHashDir = "token_hashes"
+	TokenHashExtension  = ".sha256"
+	CrawlerIDPattern    = `^crawler-[0-9]{3}$`
+
+	tokenHexLength   = 2 * TokenSize
+	authorizationKey = "authorization"
+	bearerPrefix     = "Bearer "
+)
+
+
+================================================================================
+
 .\internal\auth\credentials.go:
 
 package auth
@@ -1899,6 +1939,32 @@ func (a *Authenticator) UnaryInterceptor(
 
 ================================================================================
 
+.\internal\crawler\constants.go:
+
+package crawler
+
+import "time"
+
+const (
+	// HTTP: таймауты включают ожидание
+	// разрешения Rate Limiter.
+	seedTimeout      = 20 * time.Second
+	fetchTimeout     = 20 * time.Second
+	maxPageSize      = 1024 * 1024 // 1 MiB
+	httpRequestBurst = 1
+
+	// Повторное получение начального URL.
+	seedErrorDelay     = 5 * time.Second
+	duplicateSeedDelay = 1 * time.Second
+
+	// Таймауты RPC-запросов к центральному серверу.
+	acquireTimeout = 5 * time.Second
+	submitTimeout  = 5 * time.Second
+)
+
+
+================================================================================
+
 .\internal\crawler\crawler.go:
 
 package crawler
@@ -2001,7 +2067,7 @@ func (c *Crawler) Run(ctx context.Context) error {
 				select {
 				case <-ctx.Done():
 					return ctx.Err()
-				case <-time.After(5 * time.Second):
+				case <-time.After(seedErrorDelay):
 					continue
 				}
 			}
@@ -2013,7 +2079,7 @@ func (c *Crawler) Run(ctx context.Context) error {
 				select {
 				case <-ctx.Done():
 					return ctx.Err()
-				case <-time.After(1 * time.Second):
+				case <-time.After(duplicateSeedDelay):
 					continue
 				}
 			}
@@ -2053,7 +2119,7 @@ func (c *Crawler) processURL(
 	// Запрашиваем аренду URL:
 	acquireCtx, acquireCancel := context.WithTimeout(
 		ctx,
-		5*time.Second,
+		acquireTimeout,
 	)
 	response, err := c.grpcClient.AcquireURL(
 		acquireCtx,
@@ -2119,7 +2185,7 @@ func (c *Crawler) processURL(
 	// Отправляем результаты на сервер
 	submitCtx, submitCancel := context.WithTimeout(
 		ctx,
-		5*time.Second,
+		submitTimeout,
 	)
 
 	_, err = c.grpcClient.SubmitResult(
@@ -2509,12 +2575,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"time"
-)
-
-const (
-	fetchTimeout = 20 * time.Second
-	maxPageSize  = 1024 * 1024
 )
 
 // FetchedPage содержит фактический URL
@@ -4211,7 +4271,6 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
-	"time"
 )
 
 type SeedProvider interface {
@@ -4256,7 +4315,7 @@ var _ SeedProvider = (*WikipediaSeedProvider)(nil)
 func (p *WikipediaSeedProvider) NextSeed(ctx context.Context) (string, error) {
 	ctx, cancel := context.WithTimeout(
 		ctx,
-		20*time.Second,
+		seedTimeout,
 	)
 	defer cancel()
 	// Создаём HTTP-запрос.
@@ -4648,7 +4707,7 @@ func NewRateLimitedTransport(
 		transport: http.DefaultTransport,
 		limiter: rate.NewLimiter(
 			rate.Every(interval),
-			1,
+			httpRequestBurst,
 		),
 	}, nil
 }

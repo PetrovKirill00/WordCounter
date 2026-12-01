@@ -16,19 +16,19 @@ import (
 )
 
 var crawlerIDPattern = regexp.MustCompile(
-	`^crawler-[0-9]{3}$`,
+	CrawlerIDPattern,
 )
 
 type Authenticator struct {
 	dir string
 
 	mu          sync.RWMutex
-	tokenHashes map[string][32]byte
+	tokenHashes map[string][sha256.Size]byte
 }
 
 func loadTokenHashes(
 	dir string,
-) (map[string][32]byte, error) {
+) (map[string][sha256.Size]byte, error) {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return nil, fmt.Errorf(
@@ -36,13 +36,13 @@ func loadTokenHashes(
 		)
 	}
 
-	hashes := make(map[string][32]byte)
+	hashes := make(map[string][sha256.Size]byte)
 
 	for _, entry := range entries {
 		name := entry.Name()
 
 		// 1. Игнорируем файлы других форматов.
-		if filepath.Ext(name) != ".sha256" {
+		if filepath.Ext(name) != TokenHashExtension {
 			continue
 		}
 
@@ -56,7 +56,7 @@ func loadTokenHashes(
 		// 3. Извлекаем идентификатор crawler.
 		crawlerID := strings.TrimSuffix(
 			name,
-			".sha256",
+			TokenHashExtension,
 		)
 
 		if !crawlerIDPattern.MatchString(crawlerID) {
@@ -86,7 +86,7 @@ func loadTokenHashes(
 		}
 
 		// 6. Проверяем размер хеша.
-		if len(decoded) != 32 {
+		if len(decoded) != sha256.Size {
 			return nil, fmt.Errorf(
 				"invalid hash length in %q: %d bytes",
 				path,
@@ -95,7 +95,7 @@ func loadTokenHashes(
 		}
 
 		// 7. Преобразуем срез в массив.
-		var hash [32]byte
+		var hash [sha256.Size]byte
 		copy(hash[:], decoded)
 
 		// 8. Добавляем запись в map.
