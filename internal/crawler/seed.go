@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
-	"time"
 )
 
 type SeedProvider interface {
@@ -51,7 +50,7 @@ var _ SeedProvider = (*WikipediaSeedProvider)(nil)
 func (p *WikipediaSeedProvider) NextSeed(ctx context.Context) (string, error) {
 	ctx, cancel := context.WithTimeout(
 		ctx,
-		5*time.Second,
+		seedTimeout,
 	)
 	defer cancel()
 	// Создаём HTTP-запрос.

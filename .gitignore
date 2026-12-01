@@ -1,3 +1,6 @@
 .idea
 *.exe
 .env.local
+/certs/
+/token_hashes/
+/tokens/

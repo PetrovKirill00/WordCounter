@@ -5,12 +5,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"time"
-)
-
-const (
-	fetchTimeout = 10 * time.Second
-	maxPageSize  = 1024 * 1024
 )
 
 // FetchedPage содержит фактический URL

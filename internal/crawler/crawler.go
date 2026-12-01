@@ -98,7 +98,7 @@ func (c *Crawler) Run(ctx context.Context) error {
 				select {
 				case <-ctx.Done():
 					return ctx.Err()
-				case <-time.After(5 * time.Second):
+				case <-time.After(seedErrorDelay):
 					continue
 				}
 			}
@@ -110,7 +110,7 @@ func (c *Crawler) Run(ctx context.Context) error {
 				select {
 				case <-ctx.Done():
 					return ctx.Err()
-				case <-time.After(1 * time.Second):
+				case <-time.After(duplicateSeedDelay):
 					continue
 				}
 			}
@@ -150,7 +150,7 @@ func (c *Crawler) processURL(
 	// Запрашиваем аренду URL:
 	acquireCtx, acquireCancel := context.WithTimeout(
 		ctx,
-		5*time.Second,
+		acquireTimeout,
 	)
 	response, err := c.grpcClient.AcquireURL(
 		acquireCtx,
@@ -166,6 +166,11 @@ func (c *Crawler) processURL(
 		return nil, fmt.Errorf("acquire URL: %w", err)
 	}
 
+	log.Printf(
+		"AcquireURL %q: %v",
+		rawURL,
+		response.GetStatus(),
+	)
 	// Проверяем результат получения аренды
 	switch response.GetStatus() {
 	case pb.AcquireURLStatus_ACQUIRE_URL_STATUS_BUSY:
@@ -211,7 +216,7 @@ func (c *Crawler) processURL(
 	// Отправляем результаты на сервер
 	submitCtx, submitCancel := context.WithTimeout(
 		ctx,
-		5*time.Second,
+		submitTimeout,
 	)
 
 	_, err = c.grpcClient.SubmitResult(

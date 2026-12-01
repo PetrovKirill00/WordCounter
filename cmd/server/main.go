@@ -6,21 +6,34 @@ import (
 	"net"
 	"os"
 	"os/signal"
+	"time"
 
 	pb "github.com/PetrovKirill00/WordCounter/gen/go/wordcount/v1"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/PetrovKirill00/WordCounter/internal/auth"
 	"github.com/PetrovKirill00/WordCounter/internal/server"
 	"github.com/PetrovKirill00/WordCounter/internal/storage"
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/credentials"
+)
+
+const (
+	databaseURLEnv = "WORDCOUNT_TEST_DATABASE_URL"
+	listenAddr     = "127.0.0.1:50051"
+	tlsCertPath    = "certs/server.crt"
+	tlsKeyPath     = "certs/server.key"
+
+	tokenReloadInterval       = 5 * time.Second
+	leaseSeconds        int32 = 60
 )
 
 func main() {
 
 	// Получаем строку подключения к PostgreSQL
-	databaseURL := os.Getenv("WORDCOUNT_TEST_DATABASE_URL")
+	databaseURL := os.Getenv(databaseURLEnv)
 	if databaseURL == "" {
-		log.Fatal("WORDCOUNT_TEST_DATABASE_URL is not set")
+		log.Fatal(databaseURLEnv + " is not set")
 	}
 
 	// Корректное завершение по ctrl+c
@@ -46,15 +59,33 @@ func main() {
 	store := storage.NewPostgresStorage(pool)
 
 	// Пока разрешаем только локальные подключения
-	lis, err := net.Listen("tcp", "127.0.0.1:50051")
+	lis, err := net.Listen("tcp", listenAddr)
 	if err != nil {
 		log.Fatalf("failed to listen: %v", err)
 	}
 
-	grpcServer := grpc.NewServer()
+	tlsCredentials, err := credentials.NewServerTLSFromFile(
+		tlsCertPath,
+		tlsKeyPath,
+	)
+	if err != nil {
+		log.Fatalf("couldn't read certs: %v", err)
+	}
 
-	// Время продолжительности аренды для локального тестирования
-	const leaseSeconds int32 = 60
+	authenticator, err := auth.NewAuthenticator("token_hashes")
+	if err != nil {
+		log.Fatalf("create authenticator: %v", err)
+	}
+	go authenticator.Run(ctx, tokenReloadInterval)
+
+	grpcServer := grpc.NewServer(
+		grpc.Creds(tlsCredentials),
+		grpc.UnaryInterceptor(
+			authenticator.UnaryInterceptor,
+		),
+	)
+	log.Println("TLS is ON")
+	log.Println("Crawler authentication is ON")
 
 	wordCountServer := server.New(store, leaseSeconds)
 
