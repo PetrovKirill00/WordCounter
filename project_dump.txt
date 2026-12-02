@@ -63,6 +63,8 @@ const (
 	defaultUserAgent    = "WordCount kosyanip@gmail.com"
 
 	defaultHTTPRequestInterval = 5 * time.Second
+
+	robotsProductToken = "WordCount"
 )
 
 func main() {
@@ -79,6 +81,13 @@ func main() {
 	tokenFile := flag.String("token-file", "", "path to crawler token file")
 
 	flag.Parse()
+
+	if !strings.Contains(
+		strings.ToLower(*userAgent),
+		strings.ToLower(robotsProductToken),
+	) {
+		log.Fatal("user-agent must contain " + robotsProductToken)
+	}
 
 	if *id == "" {
 		log.Fatal("crawler id is empty")
@@ -128,26 +137,43 @@ func main() {
 
 	transport, err := crawler.NewRateLimitedTransport(
 		defaultHTTPRequestInterval,
+		*userAgent,
 	)
 	if err != nil {
 		log.Fatalf("create HTTP transport: %v", err)
 	}
 
-	httpClient := &http.Client{
+	serviceHTTPClient := &http.Client{
 		Transport: transport,
 	}
 
 	seedProvider := crawler.NewWikipediaSeedProvider(
-		httpClient,
+		serviceHTTPClient,
 		*seedEndpoint,
 		*userAgent,
 	)
 
+	robotsCache := crawler.NewRobotsCache(
+		serviceHTTPClient,
+		robotsProductToken,
+	)
+
+	robotsCache.SetCrawlDelayHandler(transport.SetCrawlDelay)
+
+	// HTTP-клиент для скачивания веб-страниц.
+	pageHTTPClient := &http.Client{
+		Transport: transport,
+		CheckRedirect: crawler.RobotsRedirectPolicy(
+			robotsCache,
+		),
+	}
+
 	c := crawler.New(
 		config,
 		grpcClient,
-		httpClient,
+		pageHTTPClient,
 		seedProvider,
+		robotsCache,
 	)
 
 	ctx, stop := signal.NotifyContext(
@@ -184,15 +210,12 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-)
 
-const (
-	tokenSize = 32
-	tokenDir  = "token_hashes"
+	"github.com/PetrovKirill00/WordCounter/internal/auth"
 )
 
 func generateToken() (string, error) {
-	var data [tokenSize]byte
+	var data [auth.TokenSize]byte
 
 	_, err := rand.Read(data[:])
 	if err != nil {
@@ -205,7 +228,7 @@ func generateToken() (string, error) {
 func saveTokenHash(
 	dir string,
 	crawlerID string,
-	hash [32]byte,
+	hash [sha256.Size]byte,
 ) (string, error) {
 	// Создаём директорию для хешей.
 	if err := os.MkdirAll(dir, 0700); err != nil {
@@ -214,7 +237,7 @@ func saveTokenHash(
 
 	path := filepath.Join(
 		dir,
-		crawlerID+".sha256",
+		crawlerID+auth.TokenHashExtension,
 	)
 
 	// Создаём временный файл.
@@ -262,7 +285,7 @@ func main() {
 	flag.Parse()
 
 	matched, err := regexp.MatchString(
-		`^crawler-[0-9]{3}$`,
+		auth.CrawlerIDPattern,
 		*crawlerID,
 	)
 	if err != nil {
@@ -280,7 +303,7 @@ func main() {
 	hash := sha256.Sum256([]byte(token))
 
 	path, err := saveTokenHash(
-		tokenDir,
+		auth.DefaultTokenHashDir,
 		*crawlerID,
 		hash,
 	)
@@ -373,7 +396,7 @@ func main() {
 		log.Fatalf("couldn't read certs: %v", err)
 	}
 
-	authenticator, err := auth.NewAuthenticator("token_hashes")
+	authenticator, err := auth.NewAuthenticator(auth.DefaultTokenHashDir)
 	if err != nil {
 		log.Fatalf("create authenticator: %v", err)
 	}
@@ -402,7 +425,7 @@ func main() {
 	}()
 
 	// Говорим, что сервер запущен
-	log.Println("gRPC server listening on 127.0.0.1:50051")
+	log.Printf("gRPC server listening on %s", listenAddr)
 
 	if err := grpcServer.Serve(lis); err != nil {
 		log.Fatalf("gRPC server failed: %v", err)
@@ -1546,6 +1569,7 @@ require (
 	github.com/jackc/pgpassfile v1.0.0 // indirect
 	github.com/jackc/pgservicefile v0.0.0-20240606120523-5a60cdf6a761 // indirect
 	github.com/jackc/puddle/v2 v2.2.3 // indirect
+	github.com/temoto/robotstxt v1.1.2 // indirect
 	golang.org/x/net v0.60.0 // indirect
 	golang.org/x/sync v0.23.0 // indirect
 	golang.org/x/sys v0.48.0 // indirect
@@ -1581,6 +1605,8 @@ github.com/stretchr/testify v1.3.0/go.mod h1:M5WIy9Dh21IEIfnGCwXGc5bZfKNJtfHm1UV
 github.com/stretchr/testify v1.7.0/go.mod h1:6Fq8oRcR53rry900zMqJjRRixrwX3KX962/h/Wwjteg=
 github.com/stretchr/testify v1.11.1 h1:7s2iGBzp5EwR7/aIZr8ao5+dra3wiQyKjjFuvgVKu7U=
 github.com/stretchr/testify v1.11.1/go.mod h1:wZwfW3scLgRK+23gO65QZefKpKQRnfz6sD981Nm4B6U=
+github.com/temoto/robotstxt v1.1.2 h1:W2pOjSJ6SWvldyEuiFXNxz3xZ8aiWX5LbfDiOFd7Fxg=
+github.com/temoto/robotstxt v1.1.2/go.mod h1:+1AmkuG3IYkh1kv0d2qEB9Le88ehNO0zwOr3ujewlOo=
 golang.org/x/net v0.60.0 h1:79p50tfZlm0J9YfoDsSi639qSXNGVwEzOPLCxM2FsYU=
 golang.org/x/net v0.60.0/go.mod h1:2DA/G1UfVbCpQPeWTmMPGY7Cs2PkBkwu743bVX5PIVg=
 golang.org/x/sync v0.23.0 h1:KameEIfc1IkluZyXWLn39Wd4tURc6GbCiISGiZm2bQk=
@@ -1627,19 +1653,19 @@ import (
 )
 
 var crawlerIDPattern = regexp.MustCompile(
-	`^crawler-[0-9]{3}$`,
+	CrawlerIDPattern,
 )
 
 type Authenticator struct {
 	dir string
 
 	mu          sync.RWMutex
-	tokenHashes map[string][32]byte
+	tokenHashes map[string][sha256.Size]byte
 }
 
 func loadTokenHashes(
 	dir string,
-) (map[string][32]byte, error) {
+) (map[string][sha256.Size]byte, error) {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return nil, fmt.Errorf(
@@ -1647,13 +1673,13 @@ func loadTokenHashes(
 		)
 	}
 
-	hashes := make(map[string][32]byte)
+	hashes := make(map[string][sha256.Size]byte)
 
 	for _, entry := range entries {
 		name := entry.Name()
 
 		// 1. Игнорируем файлы других форматов.
-		if filepath.Ext(name) != ".sha256" {
+		if filepath.Ext(name) != TokenHashExtension {
 			continue
 		}
 
@@ -1667,7 +1693,7 @@ func loadTokenHashes(
 		// 3. Извлекаем идентификатор crawler.
 		crawlerID := strings.TrimSuffix(
 			name,
-			".sha256",
+			TokenHashExtension,
 		)
 
 		if !crawlerIDPattern.MatchString(crawlerID) {
@@ -1697,7 +1723,7 @@ func loadTokenHashes(
 		}
 
 		// 6. Проверяем размер хеша.
-		if len(decoded) != 32 {
+		if len(decoded) != sha256.Size {
 			return nil, fmt.Errorf(
 				"invalid hash length in %q: %d bytes",
 				path,
@@ -1706,7 +1732,7 @@ func loadTokenHashes(
 		}
 
 		// 7. Преобразуем срез в массив.
-		var hash [32]byte
+		var hash [sha256.Size]byte
 		copy(hash[:], decoded)
 
 		// 8. Добавляем запись в map.
@@ -1828,7 +1854,7 @@ type TokenCredentials struct {
 var _ credentials.PerRPCCredentials = (*TokenCredentials)(nil)
 
 func NewTokenCredentials(token string) (*TokenCredentials, error) {
-	if len(token) != 64 {
+	if len(token) != tokenHexLength {
 		return nil, fmt.Errorf("invalid token length")
 	}
 
@@ -1846,7 +1872,7 @@ func (c *TokenCredentials) GetRequestMetadata(
 	uri ...string,
 ) (map[string]string, error) {
 	return map[string]string{
-		"authorization": "Bearer " + c.token,
+		authorizationKey: bearerPrefix + c.token,
 	}, nil
 }
 
@@ -1891,7 +1917,7 @@ func (a *Authenticator) UnaryInterceptor(
 	}
 
 	// 2. Получаем заголовок authorization.
-	values := md.Get("authorization")
+	values := md.Get(authorizationKey)
 
 	if len(values) != 1 {
 		return nil, status.Error(
@@ -1903,7 +1929,7 @@ func (a *Authenticator) UnaryInterceptor(
 	// 3. Извлекаем токен.
 	token, ok := strings.CutPrefix(
 		values[0],
-		"Bearer ",
+		bearerPrefix,
 	)
 
 	if !ok || token == "" {
@@ -1960,6 +1986,18 @@ const (
 	// Таймауты RPC-запросов к центральному серверу.
 	acquireTimeout = 5 * time.Second
 	submitTimeout  = 5 * time.Second
+
+	robotsCacheTTL = 24 * time.Hour
+	robotsErrorTTL = 5 * time.Minute
+	robotsTimeout  = 20 * time.Second
+	robotsMaxSize  = 512 * 1024
+
+	maxRedirectRequests = 10
+
+	maxPreAcquireWait = 2 * time.Minute
+
+	maxRobotsEntries  = 1000
+	maxTrackedOrigins = 1000
 )
 
 
@@ -1988,6 +2026,10 @@ type Config struct {
 	MaxSeen     int
 }
 
+type RobotsChecker interface {
+	Allowed(ctx context.Context, rawURL string) (bool, error)
+}
+
 type Crawler struct {
 	config Config
 
@@ -2003,6 +2045,12 @@ type Crawler struct {
 	httpClient *http.Client
 
 	seedProvider SeedProvider
+
+	robots RobotsChecker
+}
+
+type URLWaiter interface {
+	WaitForURL(ctx context.Context, rawURL string) error
 }
 
 func New(
@@ -2010,6 +2058,7 @@ func New(
 	grpcClient pb.WordCountServiceClient,
 	httpClient *http.Client,
 	seedProvider SeedProvider,
+	robots RobotsChecker,
 ) *Crawler {
 	return &Crawler{
 		config:       config,
@@ -2018,6 +2067,7 @@ func New(
 		grpcClient:   grpcClient,
 		httpClient:   httpClient,
 		seedProvider: seedProvider,
+		robots:       robots,
 	}
 }
 
@@ -2046,6 +2096,9 @@ func (c *Crawler) Run(ctx context.Context) error {
 	}
 	if c.seedProvider == nil {
 		return errors.New("seed provider is nil")
+	}
+	if c.robots == nil {
+		return errors.New("robots checker is nil")
 	}
 
 	for {
@@ -2116,6 +2169,26 @@ func (c *Crawler) processURL(
 	ctx context.Context,
 	rawURL string,
 ) ([]string, error) {
+	// Проверяем правила robots.txt.
+	allowed, err := c.robots.Allowed(ctx, rawURL)
+	if err != nil {
+		return nil, fmt.Errorf("check robots.txt: %w", err)
+	}
+
+	if !allowed {
+		log.Printf("robots.txt disallows URL %q", rawURL)
+		return nil, nil
+	}
+
+	// Ожидаем разрешения сайта до получения аренды.
+	if waiter, ok := c.httpClient.Transport.(URLWaiter); ok {
+		if err := waiter.WaitForURL(ctx, rawURL); err != nil {
+			return nil, fmt.Errorf(
+				"wait before acquire URL: %w", err,
+			)
+		}
+	}
+
 	// Запрашиваем аренду URL:
 	acquireCtx, acquireCancel := context.WithTimeout(
 		ctx,
@@ -2309,6 +2382,17 @@ func (f *fakeGRPCClient) RenewLease(
 // Проверяем соответствие fakeGRPCClient интерфейсу при компиляции.
 var _ pb.WordCountServiceClient = (*fakeGRPCClient)(nil)
 
+type allowAllRobots struct{}
+
+func (allowAllRobots) Allowed(
+	ctx context.Context,
+	rawURL string,
+) (bool, error) {
+	return true, nil
+}
+
+var _ RobotsChecker = allowAllRobots{}
+
 func TestProcessURLSuccess(t *testing.T) {
 	// Запускаем временный HTTP-сервер.
 	var httpCalls atomic.Int32
@@ -2340,7 +2424,13 @@ func TestProcessURLSuccess(t *testing.T) {
 			LeaseId: "test-lease",
 		},
 	}
-	c := New(Config{CrawlerID: "test-crawler"}, client, httpServer.Client(), nil)
+	c := New(
+		Config{CrawlerID: "test-crawler"},
+		client,
+		httpServer.Client(),
+		nil,
+		allowAllRobots{},
+	)
 
 	// Выполняем настоящую обработку страницы.
 	links, err := c.processURL(context.Background(), rawURL)
@@ -2408,7 +2498,13 @@ func TestProcessURLRedirect(t *testing.T) {
 			LeaseId: "test-lease",
 		},
 	}
-	c := New(Config{CrawlerID: "test-crawler"}, client, httpServer.Client(), nil)
+	c := New(
+		Config{CrawlerID: "test-crawler"},
+		client,
+		httpServer.Client(),
+		nil,
+		allowAllRobots{},
+	)
 
 	links, err := c.processURL(context.Background(), rawURL)
 	if err != nil {
@@ -2528,7 +2624,13 @@ func TestProcessURLFailures(t *testing.T) {
 			if tt.acquireErr != nil {
 				client.acquireResponse = nil
 			}
-			c := New(Config{CrawlerID: "test-crawler"}, client, httpServer.Client(), nil)
+			c := New(
+				Config{CrawlerID: "test-crawler"},
+				client,
+				httpServer.Client(),
+				nil,
+				allowAllRobots{},
+			)
 			rawURL := httpServer.URL + "/page"
 
 			links, err := c.processURL(context.Background(), rawURL)
@@ -2953,6 +3055,7 @@ func newTestCrawler(maxFrontier int) *Crawler {
 			MaxFrontier: maxFrontier,
 			MaxSeen:     100,
 		},
+		nil,
 		nil,
 		nil,
 		nil,
@@ -3838,6 +3941,1010 @@ func TestExtractBaseURL(t *testing.T) {
 
 ================================================================================
 
+.\internal\crawler\robots.go:
+
+package crawler
+
+import (
+	"context"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/temoto/robotstxt"
+)
+
+type RobotsEntry struct {
+	group     *robotstxt.Group
+	expiresAt time.Time
+	loadErr   error
+}
+
+type RobotsCache struct {
+	httpClient *http.Client
+	userAgent  string
+	entries    map[string]RobotsEntry
+
+	onCrawlDelay func(string, time.Duration) error
+}
+
+func NewRobotsCache(
+	httpClient *http.Client,
+	userAgent string,
+) *RobotsCache {
+	return &RobotsCache{
+		httpClient: httpClient,
+		userAgent:  userAgent,
+		entries:    make(map[string]RobotsEntry),
+	}
+}
+
+// SetCrawlDelayHandler устанавливает функцию,
+// вызываемую при успешном обновлении правил сайта.
+func (r *RobotsCache) SetCrawlDelayHandler(
+	handler func(string, time.Duration) error,
+) {
+	r.onCrawlDelay = handler
+}
+
+// robotsRetryAt определяет момент, не раньше которого
+// можно повторить загрузку robots.txt.
+func robotsRetryAt(
+	now time.Time,
+	retryAfter string,
+) time.Time {
+	retryAt := now.Add(robotsErrorTTL)
+
+	retryAfter = strings.TrimSpace(retryAfter)
+
+	if retryAfter == "" {
+		return retryAt
+	}
+
+	// 1. Пытаемся интерпретировать значение
+	// как количество секунд.
+	seconds, err := strconv.ParseUint(retryAfter, 10, 64)
+
+	if err == nil {
+		// Защищаем time.Duration от переполнения.
+		if seconds > uint64((1<<63-1)/time.Second) {
+			return now.Add(time.Duration(1<<63 - 1))
+		}
+
+		serverRetryAt := now.Add(
+			time.Duration(seconds) * time.Second,
+		)
+
+		if serverRetryAt.After(retryAt) {
+			return serverRetryAt
+		}
+
+		return retryAt
+	}
+
+	// 2. Пытаемся интерпретировать значение
+	// как абсолютную HTTP-дату.
+	serverRetryAt, err := http.ParseTime(retryAfter)
+
+	if err == nil && serverRetryAt.After(retryAt) {
+		return serverRetryAt
+	}
+
+	return retryAt
+}
+
+// loadRobots загружает robots.txt и возвращает
+// группу правил для нашего crawler'а.
+// origin содержит схему, хост и порт без пути.
+func (r *RobotsCache) loadRobots(
+	ctx context.Context,
+	origin string,
+) (RobotsEntry, error) {
+	// 1. Ограничиваем время выполнения запроса.
+	ctx, cancel := context.WithTimeout(ctx, robotsTimeout)
+	defer cancel()
+
+	// 2. Формируем URL и создаём HTTP-запрос.
+	robotsURL := origin + "/robots.txt"
+
+	req, err := http.NewRequestWithContext(
+		ctx,
+		http.MethodGet,
+		robotsURL,
+		nil,
+	)
+	if err != nil {
+		return RobotsEntry{}, fmt.Errorf(
+			"create robots request: %w", err,
+		)
+	}
+
+	// 3. Выполняем HTTP-запрос.
+	resp, err := r.httpClient.Do(req)
+	if err != nil {
+		return RobotsEntry{}, fmt.Errorf(
+			"execute robots request: %w", err,
+		)
+	}
+	defer resp.Body.Close()
+
+	// 4. Проверяем HTTP-статус.
+	switch resp.StatusCode {
+	case http.StatusNotFound:
+		return RobotsEntry{
+			group:     &robotstxt.Group{},
+			expiresAt: time.Now().Add(robotsCacheTTL),
+		}, nil
+
+	case http.StatusOK:
+		// Продолжаем обработку.
+
+	default:
+		return RobotsEntry{
+			expiresAt: robotsRetryAt(
+				time.Now(),
+				resp.Header.Get("Retry-After"),
+			),
+		}, fmt.Errorf(
+			"unexpected robots HTTP status: %d",
+			resp.StatusCode,
+		)
+	}
+
+	// 5. Читаем содержимое с ограничением размера.
+	body, err := io.ReadAll(
+		io.LimitReader(resp.Body, robotsMaxSize+1),
+	)
+	if err != nil {
+		return RobotsEntry{}, fmt.Errorf(
+			"read robots body: %w", err,
+		)
+	}
+
+	if len(body) > robotsMaxSize {
+		return RobotsEntry{}, fmt.Errorf(
+			"robots.txt exceeds maximum size of %d bytes",
+			robotsMaxSize,
+		)
+	}
+
+	// 6. Разбираем содержимое robots.txt.
+	robots, err := robotstxt.FromBytes(body)
+	if err != nil {
+		return RobotsEntry{}, fmt.Errorf(
+			"parse robots.txt: %w", err,
+		)
+	}
+
+	// 7. Получаем группу правил нашего crawler'а.
+	group := robots.FindGroup(r.userAgent)
+
+	// 8. Формируем запись для кеша.
+	return RobotsEntry{
+		group:     group,
+		expiresAt: time.Now().Add(robotsCacheTTL),
+	}, nil
+}
+
+// getGroup возвращает актуальные правила сайта
+// или закешированную ошибку их загрузки.
+func (r *RobotsCache) getGroup(
+	ctx context.Context,
+	origin string,
+) (*robotstxt.Group, error) {
+	// 1. Проверяем контекст.
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+
+	// 2. Ищем актуальную запись в кеше.
+	entry, ok := r.entries[origin]
+
+	if ok && time.Now().Before(entry.expiresAt) {
+		return entry.group, entry.loadErr
+	}
+
+	if !ok && len(r.entries) >= maxRobotsEntries {
+		r.prune()
+
+		if len(r.entries) >= maxRobotsEntries {
+			return nil, fmt.Errorf(
+				"robots cache is full",
+			)
+		}
+	}
+
+	// 3. Загружаем новые правила.
+	entry, err := r.loadRobots(ctx, origin)
+
+	if err == nil &&
+		entry.group != nil &&
+		r.onCrawlDelay != nil {
+
+		handlerErr := r.onCrawlDelay(
+			origin,
+			entry.group.CrawlDelay,
+		)
+
+		if handlerErr != nil {
+			err = fmt.Errorf(
+				"set crawl delay: %w",
+				handlerErr,
+			)
+		}
+	}
+
+	if err != nil {
+		// Отмена родительского контекста не означает,
+		// что сайт недоступен.
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+
+		entry.group = nil
+
+		entry.loadErr = fmt.Errorf(
+			"load robots for %q: %w",
+			origin,
+			err,
+		)
+
+		// Если loadRobots не определил срок запрета,
+		// используем стандартный срок.
+		retryAt := time.Now().Add(robotsErrorTTL)
+
+		if entry.expiresAt.Before(retryAt) {
+			entry.expiresAt = retryAt
+		}
+	}
+
+	// Передаём актуальный Crawl-delay.
+	if entry.loadErr == nil &&
+		entry.group != nil &&
+		r.onCrawlDelay != nil {
+
+		r.onCrawlDelay(
+			origin,
+			entry.group.CrawlDelay,
+		)
+	}
+
+	// 5. Возвращаем сохранённый результат.
+	return entry.group, entry.loadErr
+}
+
+// Allowed проверяет, разрешено ли нашему crawler'у
+// посещать указанный URL согласно robots.txt.
+func (r *RobotsCache) Allowed(
+	ctx context.Context,
+	rawURL string,
+) (bool, error) {
+	// 1. Разбираем URL.
+	u, err := url.Parse(rawURL)
+	if err != nil {
+		return false, fmt.Errorf("parse URL: %w", err)
+	}
+
+	// 2. Проверяем корректность URL.
+	if (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" {
+		return false, fmt.Errorf(
+			"invalid URL: %q", rawURL,
+		)
+	}
+
+	// 3. Формируем ключ для кеша.
+	origin := urlOrigin(u)
+
+	// 4. Получаем актуальную группу правил.
+	group, err := r.getGroup(ctx, origin)
+	if err != nil {
+		return false, err
+	}
+
+	// 5. Проверяем путь вместе с параметрами запроса.
+	return group.Test(u.RequestURI()), nil
+}
+
+// RobotsRedirectPolicy создаёт функцию проверки
+// HTTP-перенаправлений согласно robots.txt.
+func RobotsRedirectPolicy(
+	robots RobotsChecker,
+) func(*http.Request, []*http.Request) error {
+	return func(
+		req *http.Request,
+		via []*http.Request,
+	) error {
+		// 1. Ограничиваем длину цепочки запросов.
+		if len(via) >= maxRedirectRequests {
+			return fmt.Errorf(
+				"too many HTTP redirects",
+			)
+		}
+
+		// 2. Проверяем новый URL согласно robots.txt.
+		allowed, err := robots.Allowed(
+			req.Context(),
+			req.URL.String(),
+		)
+		if err != nil {
+			return fmt.Errorf(
+				"check redirect robots.txt: %w",
+				err,
+			)
+		}
+
+		// 3. Запрещаем переход при необходимости.
+		if !allowed {
+			return fmt.Errorf(
+				"robots.txt disallows redirect to %q",
+				req.URL.String(),
+			)
+		}
+
+		// 4. Разрешаем перенаправление.
+		return nil
+	}
+}
+
+// prune удаляет записи, которые можно безопасно
+// восстановить повторной загрузкой robots.txt.
+func (r *RobotsCache) prune() {
+	now := time.Now()
+
+	for origin, entry := range r.entries {
+		if entry.loadErr == nil ||
+			!now.Before(entry.expiresAt) {
+
+			delete(r.entries, origin)
+		}
+	}
+}
+
+
+================================================================================
+
+.\internal\crawler\robots_integration_test.go:
+
+package crawler
+
+import (
+	"context"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"reflect"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	pb "github.com/PetrovKirill00/WordCounter/gen/go/wordcount/v1"
+)
+
+// Повторяем конфигурацию из cmd/crawler/main.go: два клиента,
+// один транспорт, настоящий RobotsCache. Вместо RateLimitedTransport
+// используем транспорт httptest с регистрацией всех попыток HTTP-запросов.
+func newRobotsIntegrationCrawler(t *testing.T, srv *httptest.Server) (*Crawler, *fakeGRPCClient, *[]string) {
+	t.Helper()
+	var requests []string
+	base := srv.Client().Transport
+	transport := robotsTestTransportFunc(func(req *http.Request) (*http.Response, error) {
+		requests = append(requests, req.URL.String())
+		return base.RoundTrip(req)
+	})
+
+	serviceClient := &http.Client{Transport: transport}
+	cache := NewRobotsCache(serviceClient, "WordCount")
+	pageClient := &http.Client{
+		Transport:     transport,
+		CheckRedirect: RobotsRedirectPolicy(cache),
+	}
+	client := &fakeGRPCClient{
+		acquireResponse: &pb.AcquireURLResponse{
+			Status:  pb.AcquireURLStatus_ACQUIRE_URL_STATUS_ACQUIRED,
+			LeaseId: "test-lease",
+		},
+	}
+	c := New(Config{CrawlerID: "test-crawler"}, client, pageClient, nil, cache)
+	return c, client, &requests
+}
+
+func robotsIntegrationServer(t *testing.T, handler http.HandlerFunc) *httptest.Server {
+	t.Helper()
+	srv := httptest.NewServer(handler)
+	t.Cleanup(srv.Close)
+	return srv
+}
+
+// Страховочный таймаут на случай ошибки в политике перенаправлений.
+func robotsIntegrationProcess(t *testing.T, c *Crawler, rawURL string) ([]string, error) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	return c.processURL(ctx, rawURL)
+}
+
+func assertRobotsIntegrationHTTP(t *testing.T, got, want []string) {
+	t.Helper()
+	if !slices.Equal(got, want) {
+		t.Errorf("HTTP requests = %v, want %v", got, want)
+	}
+}
+
+func assertRobotsIntegrationRPC(t *testing.T, client *fakeGRPCClient, rawURL string, wantAcquire, wantSubmit int) {
+	t.Helper()
+	if len(client.acquireRequests) != wantAcquire {
+		t.Errorf("AcquireURL calls = %d, want %d", len(client.acquireRequests), wantAcquire)
+	}
+	if len(client.submitRequests) != wantSubmit {
+		t.Errorf("SubmitResult calls = %d, want %d", len(client.submitRequests), wantSubmit)
+	}
+	for _, req := range client.acquireRequests {
+		if req.GetUrl() != rawURL || req.GetCrawlerId() != "test-crawler" {
+			t.Errorf("unexpected AcquireURL request: %v", req)
+		}
+	}
+	for _, req := range client.submitRequests {
+		if req.GetUrl() != rawURL || req.GetCrawlerId() != "test-crawler" || req.GetLeaseId() != "test-lease" {
+			t.Errorf("unexpected SubmitResult request: %v", req)
+		}
+	}
+}
+
+func assertRobotsIntegrationError(t *testing.T, links []string, err error, want string) {
+	t.Helper()
+	if err == nil || !strings.Contains(err.Error(), want) {
+		t.Errorf("error = %v, want error containing %q", err, want)
+	}
+	if links != nil {
+		t.Errorf("links = %v, want nil", links)
+	}
+}
+
+// Запрещённый исходный URL не должен получать аренду.
+func TestProcessURLRobotsDenied(t *testing.T) {
+	srv := robotsIntegrationServer(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/robots.txt" {
+			_, _ = io.WriteString(w, "User-agent: *\nDisallow: /private/\n")
+			return
+		}
+		t.Errorf("unexpected HTTP request: %s", r.URL)
+		http.NotFound(w, r)
+	})
+	c, client, requests := newRobotsIntegrationCrawler(t, srv)
+	rawURL := srv.URL + "/private/page"
+	links, err := robotsIntegrationProcess(t, c, rawURL)
+	if err != nil || links != nil {
+		t.Errorf("processURL = (%v, %v), want (nil, nil)", links, err)
+	}
+	assertRobotsIntegrationHTTP(t, *requests, []string{srv.URL + "/robots.txt"})
+	assertRobotsIntegrationRPC(t, client, rawURL, 0, 0)
+}
+
+// Ошибка получения правил запрещает обработку до получения аренды.
+func TestProcessURLRobotsError(t *testing.T) {
+	srv := robotsIntegrationServer(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/robots.txt" {
+			t.Errorf("unexpected HTTP request: %s", r.URL)
+		}
+		w.WriteHeader(http.StatusServiceUnavailable)
+	})
+	c, client, requests := newRobotsIntegrationCrawler(t, srv)
+	// Второй URL тоже должен быть отклонён, но уже без HTTP-запроса.
+	for _, path := range []string{"/page1", "/page2"} {
+		rawURL := srv.URL + path
+		links, err := robotsIntegrationProcess(t, c, rawURL)
+		assertRobotsIntegrationError(t, links, err, "check robots.txt:")
+		assertRobotsIntegrationRPC(t, client, rawURL, 0, 0)
+	}
+	assertRobotsIntegrationHTTP(t, *requests, []string{srv.URL + "/robots.txt"})
+}
+
+// Разрешённая цепочка редиректов: проверяем конечный URL для ссылок,
+// исходный URL для аренды/результата и подсчёт слов.
+func TestRobotsRedirectAllowed(t *testing.T) {
+	srv := robotsIntegrationServer(t, func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/robots.txt":
+			_, _ = io.WriteString(w, "User-agent: *\nDisallow: /private/\nAllow: /private/public/\n")
+		case "/start":
+			http.Redirect(w, r, "/middle", http.StatusMovedPermanently)
+		case "/middle":
+			http.Redirect(w, r, "/private/public/index.html", http.StatusFound)
+		case "/private/public/index.html":
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			_, _ = io.WriteString(w, `<html><body>apple apple <a href="next.html">banana</a></body></html>`)
+		default:
+			t.Errorf("unexpected HTTP request: %s", r.URL)
+			http.NotFound(w, r)
+		}
+	})
+	c, client, requests := newRobotsIntegrationCrawler(t, srv)
+	rawURL := srv.URL + "/start"
+	links, err := robotsIntegrationProcess(t, c, rawURL)
+	if err != nil {
+		t.Fatalf("processURL: %v", err)
+	}
+	if want := []string{srv.URL + "/private/public/next.html"}; !slices.Equal(links, want) {
+		t.Errorf("links = %v, want %v", links, want)
+	}
+	assertRobotsIntegrationHTTP(t, *requests, []string{
+		srv.URL + "/robots.txt", rawURL, srv.URL + "/middle", srv.URL + "/private/public/index.html",
+	})
+	assertRobotsIntegrationRPC(t, client, rawURL, 1, 1)
+	if len(client.submitRequests) == 1 {
+		want := map[string]int64{"apple": 2, "banana": 1}
+		if got := client.submitRequests[0].GetWordCounts(); !reflect.DeepEqual(got, want) {
+			t.Errorf("word counts = %v, want %v", got, want)
+		}
+	}
+}
+
+// Проверяем запрет не только первого, но и последующих редиректов.
+func TestRobotsRedirectDenied(t *testing.T) {
+	srv := robotsIntegrationServer(t, func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/robots.txt":
+			_, _ = io.WriteString(w, "User-agent: *\nDisallow: /private/\n")
+		case "/start":
+			http.Redirect(w, r, "/middle", http.StatusFound)
+		case "/middle":
+			http.Redirect(w, r, "/private/page", http.StatusFound)
+		default:
+			t.Errorf("forbidden or unexpected HTTP request: %s", r.URL)
+			http.NotFound(w, r)
+		}
+	})
+	c, client, requests := newRobotsIntegrationCrawler(t, srv)
+	rawURL := srv.URL + "/start"
+	links, err := robotsIntegrationProcess(t, c, rawURL)
+	assertRobotsIntegrationError(t, links, err, "robots.txt disallows redirect")
+	assertRobotsIntegrationHTTP(t, *requests, []string{srv.URL + "/robots.txt", rawURL, srv.URL + "/middle"})
+	// Аренда исходного URL уже получена, но результат не отправляется.
+	assertRobotsIntegrationRPC(t, client, rawURL, 1, 0)
+}
+
+// Два локальных сервера с разными портами — два разных origin.
+// Правила исходного origin не должны применяться к новому origin.
+func TestRobotsRedirectCrossOrigin(t *testing.T) {
+	for _, tt := range []struct {
+		name         string
+		sourceRules  string
+		targetRules  string
+		targetStatus int
+		wantErr      string
+	}{
+		{"allowed", "Disallow: /target\n", "Disallow: /private/\n", http.StatusOK, ""},
+		{"denied", "Disallow: /private/\n", "Disallow: /target\n", http.StatusOK, "robots.txt disallows redirect"},
+		{"robots unavailable", "Disallow: /private/\n", "", http.StatusServiceUnavailable, "check redirect robots.txt:"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			target := robotsIntegrationServer(t, func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.Path {
+				case "/robots.txt":
+					w.WriteHeader(tt.targetStatus)
+					if tt.targetStatus == http.StatusOK {
+						_, _ = io.WriteString(w, "User-agent: *\n"+tt.targetRules)
+					}
+				case "/target":
+					if tt.wantErr != "" {
+						t.Error("forbidden target was requested")
+					}
+					w.Header().Set("Content-Type", "text/html; charset=utf-8")
+					_, _ = io.WriteString(w, `<html><body><a href="/next">Next</a></body></html>`)
+				default:
+					t.Errorf("unexpected target request: %s", r.URL)
+					http.NotFound(w, r)
+				}
+			})
+			source := robotsIntegrationServer(t, func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.Path {
+				case "/robots.txt":
+					_, _ = io.WriteString(w, "User-agent: *\n"+tt.sourceRules)
+				case "/start":
+					http.Redirect(w, r, target.URL+"/target", http.StatusFound)
+				default:
+					t.Errorf("unexpected source request: %s", r.URL)
+					http.NotFound(w, r)
+				}
+			})
+			c, client, requests := newRobotsIntegrationCrawler(t, source)
+			rawURL := source.URL + "/start"
+			links, err := robotsIntegrationProcess(t, c, rawURL)
+			wantHTTP := []string{source.URL + "/robots.txt", rawURL, target.URL + "/robots.txt"}
+			wantSubmit := 0
+			if tt.wantErr != "" {
+				assertRobotsIntegrationError(t, links, err, tt.wantErr)
+			} else {
+				if err != nil {
+					t.Fatalf("processURL: %v", err)
+				}
+				if want := []string{target.URL + "/next"}; !slices.Equal(links, want) {
+					t.Errorf("links = %v, want %v", links, want)
+				}
+				wantHTTP = append(wantHTTP, target.URL+"/target")
+				wantSubmit = 1
+			}
+			assertRobotsIntegrationHTTP(t, *requests, wantHTTP)
+			assertRobotsIntegrationRPC(t, client, rawURL, 1, wantSubmit)
+		})
+	}
+}
+
+// Ограничение относится к количеству запросов страниц, а не к robots.txt.
+func TestRobotsRedirectLimit(t *testing.T) {
+	srv := robotsIntegrationServer(t, func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/robots.txt":
+			http.NotFound(w, r)
+		case "/loop":
+			http.Redirect(w, r, "/loop", http.StatusFound)
+		default:
+			t.Errorf("unexpected HTTP request: %s", r.URL)
+			http.NotFound(w, r)
+		}
+	})
+	c, client, requests := newRobotsIntegrationCrawler(t, srv)
+	rawURL := srv.URL + "/loop"
+	links, err := robotsIntegrationProcess(t, c, rawURL)
+	assertRobotsIntegrationError(t, links, err, "too many HTTP redirects")
+	wantHTTP := []string{srv.URL + "/robots.txt"}
+	for i := 0; i < maxRedirectRequests; i++ {
+		wantHTTP = append(wantHTTP, rawURL)
+	}
+	assertRobotsIntegrationHTTP(t, *requests, wantHTTP)
+	assertRobotsIntegrationRPC(t, client, rawURL, 1, 0)
+}
+
+// Перенаправление файла правил не проходит через RobotsRedirectPolicy.
+// Загруженные правила кешируются для исходного origin и реально работают.
+func TestRobotsFileRedirect(t *testing.T) {
+	srv := robotsIntegrationServer(t, func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/robots.txt":
+			http.Redirect(w, r, "/rules.txt", http.StatusFound)
+		case "/rules.txt":
+			_, _ = io.WriteString(w, "User-agent: *\nDisallow: /private/\nDisallow: /rules.txt\n")
+		case "/public":
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			_, _ = io.WriteString(w, `<html><body>apple</body></html>`)
+		default:
+			t.Errorf("forbidden or unexpected HTTP request: %s", r.URL)
+			http.NotFound(w, r)
+		}
+	})
+	c, client, requests := newRobotsIntegrationCrawler(t, srv)
+	denied := srv.URL + "/private/page"
+	links, err := robotsIntegrationProcess(t, c, denied)
+	if err != nil || links != nil {
+		t.Fatalf("denied processURL = (%v, %v), want (nil, nil)", links, err)
+	}
+	assertRobotsIntegrationRPC(t, client, denied, 0, 0)
+	assertRobotsIntegrationHTTP(t, *requests, []string{srv.URL + "/robots.txt", srv.URL + "/rules.txt"})
+
+	allowed := srv.URL + "/public"
+	links, err = robotsIntegrationProcess(t, c, allowed)
+	if err != nil || len(links) != 0 {
+		t.Fatalf("allowed processURL = (%v, %v), want no links and no error", links, err)
+	}
+	assertRobotsIntegrationHTTP(t, *requests, []string{srv.URL + "/robots.txt", srv.URL + "/rules.txt", allowed})
+	assertRobotsIntegrationRPC(t, client, allowed, 1, 1)
+}
+
+
+================================================================================
+
+.\internal\crawler\robots_test.go:
+
+package crawler
+
+import (
+	"context"
+	"errors"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+)
+
+// Проверяем выбор группы, Allow/Disallow и передачу query-параметров.
+// Один robots.txt должен обслуживать все URL одного origin.
+func TestRobotsAllowed(t *testing.T) {
+	const body = `
+User-agent: *
+Disallow: /fallback/
+
+User-agent: WordCount
+Disallow: /private/
+Allow: /private/public/
+Disallow: /w/
+Allow: /w/api.php?action=mobileview&
+Disallow: /wiki/Special%3A
+Crawl-delay: 15
+`
+	var calls atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		if r.Method != http.MethodGet || r.URL.RequestURI() != "/robots.txt" {
+			t.Errorf("unexpected request: %s %s", r.Method, r.URL)
+		}
+		_, _ = io.WriteString(w, body)
+	}))
+	defer srv.Close()
+
+	cache := NewRobotsCache(srv.Client(), "WordCount")
+	ctx := context.Background()
+	for _, tt := range []struct {
+		path string
+		want bool
+	}{
+		{"/wiki/Go", true},
+		{"/private/data", false},
+		{"/private/public/info", true},
+		{"/fallback/data", true}, // Именованная группа не наследует *.
+		{"/w/api.php?action=query", false},
+		{"/w/api.php?action=mobileview&page=Go", true},
+		{"/wiki/Special%3ARandom", false},
+		{"/private/data#top", false},
+	} {
+		t.Run(tt.path, func(t *testing.T) {
+			got, err := cache.Allowed(ctx, srv.URL+tt.path)
+			if err != nil || got != tt.want {
+				t.Fatalf("Allowed = (%v, %v), want (%v, nil)", got, err, tt.want)
+			}
+		})
+	}
+	group, err := cache.getGroup(ctx, srv.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if group.CrawlDelay != 15*time.Second {
+		t.Errorf("CrawlDelay = %v, want 15s", group.CrawlDelay)
+	}
+	if got := calls.Load(); got != 1 {
+		t.Errorf("robots requests = %d, want 1", got)
+	}
+
+	// Для неизвестного робота используется группа по умолчанию.
+	other := NewRobotsCache(srv.Client(), "OtherBot")
+	allowed, err := other.Allowed(ctx, srv.URL+"/fallback/data")
+	if err != nil || allowed {
+		t.Fatalf("fallback Allowed = (%v, %v), want (false, nil)", allowed, err)
+	}
+}
+
+// Правила разных origin не смешиваются. Просроченная запись обновляется
+// при следующем обращении, а не по фоновому таймеру.
+func TestRobotsCacheRefresh(t *testing.T) {
+	var calls atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if calls.Add(1) == 1 {
+			_, _ = io.WriteString(w, "User-agent: *\nDisallow: /private/\n")
+			return
+		}
+		_, _ = io.WriteString(w, "User-agent: *\nDisallow: /\n")
+	}))
+	defer srv.Close()
+	other := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusNotFound)
+	}))
+	defer other.Close()
+
+	cache := NewRobotsCache(srv.Client(), "WordCount")
+	ctx := context.Background()
+	before := time.Now()
+	allowed, err := cache.Allowed(ctx, srv.URL+"/article")
+	if err != nil || !allowed {
+		t.Fatalf("initial Allowed = (%v, %v), want (true, nil)", allowed, err)
+	}
+	entry, ok := cache.entries[srv.URL]
+	if !ok || entry.group == nil || entry.loadErr != nil {
+		t.Fatalf("invalid cached entry: %+v", entry)
+	}
+	if entry.expiresAt.Before(before.Add(robotsCacheTTL)) ||
+		entry.expiresAt.After(time.Now().Add(robotsCacheTTL)) {
+		t.Errorf("unexpected expiration: %v", entry.expiresAt)
+	}
+
+	// Искусственно делаем запись просроченной: не ждём 24 часа.
+	entry.expiresAt = time.Now().Add(-time.Second)
+	cache.entries[srv.URL] = entry
+	allowed, err = cache.Allowed(ctx, srv.URL+"/article")
+	if err != nil || allowed {
+		t.Fatalf("refreshed Allowed = (%v, %v), want (false, nil)", allowed, err)
+	}
+	if got := calls.Load(); got != 2 {
+		t.Errorf("robots requests = %d, want 2", got)
+	}
+	if !cache.entries[srv.URL].expiresAt.After(time.Now()) {
+		t.Error("refreshed entry is expired")
+	}
+
+	// Другой порт означает другой origin. Его 404 разрешает обход.
+	allowed, err = cache.Allowed(ctx, other.URL+"/article")
+	if err != nil || !allowed {
+		t.Fatalf("other origin Allowed = (%v, %v), want (true, nil)", allowed, err)
+	}
+	if len(cache.entries) != 2 {
+		t.Errorf("cached origins = %d, want 2", len(cache.entries))
+	}
+}
+
+// HTTP-ошибки запрещают обход и кешируются. После истечения запрета
+// успешная загрузка должна заменить ошибку правилами.
+func TestRobotsNegativeCache(t *testing.T) {
+	for _, tt := range []struct {
+		name       string
+		status     int
+		retryAfter string
+		minTTL     time.Duration
+	}{
+		{"unauthorized", http.StatusUnauthorized, "", robotsErrorTTL},
+		{"forbidden", http.StatusForbidden, "", robotsErrorTTL},
+		{"rate limited", http.StatusTooManyRequests, "600", 10 * time.Minute},
+		{"unavailable", http.StatusServiceUnavailable, "", robotsErrorTTL},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			var calls atomic.Int32
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if calls.Add(1) == 1 {
+					if tt.retryAfter != "" {
+						w.Header().Set("Retry-After", tt.retryAfter)
+					}
+					w.WriteHeader(tt.status)
+					return
+				}
+				w.WriteHeader(http.StatusNotFound)
+			}))
+			defer srv.Close()
+
+			cache := NewRobotsCache(srv.Client(), "WordCount")
+			ctx := context.Background()
+			before := time.Now()
+			allowed, firstErr := cache.Allowed(ctx, srv.URL+"/a")
+			if allowed || firstErr == nil {
+				t.Fatalf("Allowed = (%v, %v), want (false, error)", allowed, firstErr)
+			}
+			entry, ok := cache.entries[srv.URL]
+			if !ok || entry.group != nil || entry.loadErr == nil {
+				t.Fatalf("invalid negative cache entry: %+v", entry)
+			}
+			if entry.expiresAt.Before(before.Add(tt.minTTL)) {
+				t.Errorf("negative cache expires too early: %v", entry.expiresAt)
+			}
+			allowed, err := cache.Allowed(ctx, srv.URL+"/b")
+			if allowed || err == nil || !errors.Is(err, firstErr) {
+				t.Fatalf("cached Allowed = (%v, %v), want (false, original error)", allowed, err)
+			}
+			if got := calls.Load(); got != 1 {
+				t.Fatalf("robots requests during negative TTL = %d, want 1", got)
+			}
+
+			entry.expiresAt = time.Now().Add(-time.Second)
+			cache.entries[srv.URL] = entry
+			allowed, err = cache.Allowed(ctx, srv.URL+"/c")
+			if err != nil || !allowed {
+				t.Fatalf("recovered Allowed = (%v, %v), want (true, nil)", allowed, err)
+			}
+			if got := calls.Load(); got != 2 {
+				t.Errorf("robots requests after expiry = %d, want 2", got)
+			}
+			if got := cache.entries[srv.URL]; got.group == nil || got.loadErr != nil {
+				t.Errorf("error entry not replaced: %+v", got)
+			}
+		})
+	}
+}
+
+func TestRobotsRetryAt(t *testing.T) {
+	now := time.Date(2026, 12, 2, 12, 0, 0, 0, time.UTC)
+	for _, tt := range []struct {
+		name  string
+		value string
+		want  time.Time
+	}{
+		{"missing", "", now.Add(robotsErrorTTL)},
+		{"invalid", "invalid", now.Add(robotsErrorTTL)},
+		{"negative", "-1", now.Add(robotsErrorTTL)},
+		{"short delay", "60", now.Add(robotsErrorTTL)},
+		{"long delay", "600", now.Add(10 * time.Minute)},
+		{"HTTP date", now.Add(time.Hour).Format(http.TimeFormat), now.Add(time.Hour)},
+		{"past HTTP date", now.Add(-time.Hour).Format(http.TimeFormat), now.Add(robotsErrorTTL)},
+		{"duration overflow", "18446744073709551615", now.Add(time.Duration(1<<63 - 1))},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := robotsRetryAt(now, tt.value); !got.Equal(tt.want) {
+				t.Errorf("retry at = %v, want %v", got, tt.want)
+			}
+		})
+	}
+}
+
+// Слишком большой файл нельзя считать корректно загруженным.
+func TestRobotsTooLarge(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.WriteString(w, strings.Repeat("\n", robotsMaxSize+1))
+	}))
+	defer srv.Close()
+	cache := NewRobotsCache(srv.Client(), "WordCount")
+	allowed, err := cache.Allowed(context.Background(), srv.URL+"/article")
+	if allowed || err == nil || !strings.Contains(err.Error(), "maximum size") {
+		t.Fatalf("Allowed = (%v, %v), want size limit error", allowed, err)
+	}
+}
+
+// Адаптер для детерминированной отмены запроса без гонки с HTTP-ответом.
+type robotsTestTransportFunc func(*http.Request) (*http.Response, error)
+
+func (f robotsTestTransportFunc) RoundTrip(req *http.Request) (*http.Response, error) {
+	return f(req)
+}
+
+// Отмена родительского контекста во время загрузки не должна создавать
+// отрицательную запись для исправного сайта.
+func TestRobotsCanceled(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	const origin = "https://robots.example.test"
+	calls := 0
+	client := &http.Client{Transport: robotsTestTransportFunc(
+		func(req *http.Request) (*http.Response, error) {
+			calls++
+			if calls == 1 {
+				cancel()
+				return nil, req.Context().Err()
+			}
+			return &http.Response{
+				StatusCode: http.StatusNotFound,
+				Header:     make(http.Header),
+				Body:       io.NopCloser(strings.NewReader("")),
+				Request:    req,
+			}, nil
+		},
+	)}
+	cache := NewRobotsCache(client, "WordCount")
+	allowed, err := cache.Allowed(ctx, origin+"/article")
+	if allowed || !errors.Is(err, context.Canceled) {
+		t.Fatalf("Allowed = (%v, %v), want (false, context.Canceled)", allowed, err)
+	}
+	if len(cache.entries) != 0 {
+		t.Fatal("canceled request was cached")
+	}
+	allowed, err = cache.Allowed(context.Background(), origin+"/article")
+	if err != nil || !allowed {
+		t.Fatalf("new request = (%v, %v), want (true, nil)", allowed, err)
+	}
+	if calls != 2 {
+		t.Errorf("robots requests = %d, want 2", calls)
+	}
+}
+
+func TestRobotsInvalidURL(t *testing.T) {
+	// Клиент не нужен: все эти URL должны отклоняться до HTTP-запроса.
+	cache := NewRobotsCache(nil, "WordCount")
+	for _, rawURL := range []string{"", "/relative", "ftp://example.com/a", "https://", "http://[broken"} {
+		t.Run(rawURL, func(t *testing.T) {
+			allowed, err := cache.Allowed(context.Background(), rawURL)
+			if allowed || err == nil {
+				t.Errorf("Allowed(%q) = (%v, %v), want (false, error)", rawURL, allowed, err)
+			}
+		})
+	}
+	if len(cache.entries) != 0 {
+		t.Error("invalid URLs were cached")
+	}
+}
+
+
+================================================================================
+
 .\internal\crawler\run_test.go:
 
 package crawler
@@ -3907,6 +5014,7 @@ func newRunTestCrawler(t *testing.T) (*Crawler, *fakeGRPCClient) {
 			t.Fatal("unexpected NextSeed call")
 			return "", errors.New("unexpected NextSeed call")
 		}),
+		robots: allowAllRobots{},
 	}
 	return c, client
 }
@@ -4681,42 +5789,98 @@ func TestExtractText(t *testing.T) {
 package crawler
 
 import (
+	"context"
 	"fmt"
 	"log"
 	"net/http"
+	"net/url"
+	"strings"
 	"time"
 
 	"golang.org/x/time/rate"
 )
 
+type SiteRateState struct {
+	crawlDelay  time.Duration
+	lastRequest time.Time
+}
+
 type RateLimitedTransport struct {
 	transport http.RoundTripper
 	limiter   *rate.Limiter
+	userAgent string
+
+	sites map[string]SiteRateState
 }
 
 var _ http.RoundTripper = (*RateLimitedTransport)(nil)
 
+// SetCrawlDelay устанавливает задержку между
+// HTTP-запросами к конкретному origin.
+func (t *RateLimitedTransport) SetCrawlDelay(
+	origin string,
+	delay time.Duration,
+) error {
+	if err := t.checkSiteCapacity(origin); err != nil {
+		return err
+	}
+	state := t.sites[origin]
+	state.crawlDelay = delay
+	t.sites[origin] = state
+
+	return nil
+}
+
 func NewRateLimitedTransport(
 	interval time.Duration,
+	userAgent string,
 ) (*RateLimitedTransport, error) {
 	if interval <= 0 {
 		return nil, fmt.Errorf("interval must be positive")
 	}
 
+	if strings.TrimSpace(userAgent) == "" {
+		return nil, fmt.Errorf("user agent must not be empty")
+	}
+
 	return &RateLimitedTransport{
 		transport: http.DefaultTransport,
+		userAgent: userAgent,
 		limiter: rate.NewLimiter(
 			rate.Every(interval),
 			httpRequestBurst,
 		),
+		sites: make(map[string]SiteRateState),
 	}, nil
 }
 
 func (t *RateLimitedTransport) RoundTrip(
 	req *http.Request,
 ) (*http.Response, error) {
-	// Ожидаем разрешения на выполнение запроса.
-	if err := t.limiter.Wait(req.Context()); err != nil {
+	ctx := req.Context()
+	origin := urlOrigin(req.URL)
+
+	if err := t.checkSiteCapacity(origin); err != nil {
+		if req.Body != nil {
+			req.Body.Close()
+		}
+
+		return nil, err
+	}
+
+	// 1. Ожидаем разрешения конкретного сайта.
+	if err := t.waitForSite(ctx, origin); err != nil {
+		if req.Body != nil {
+			req.Body.Close()
+		}
+
+		return nil, fmt.Errorf(
+			"wait for site: %w", err,
+		)
+	}
+
+	// 2. Ожидаем разрешения глобального Rate Limiter.
+	if err := t.limiter.Wait(ctx); err != nil {
 		if req.Body != nil {
 			req.Body.Close()
 		}
@@ -4726,9 +5890,526 @@ func (t *RateLimitedTransport) RoundTrip(
 		)
 	}
 
-	// Выполняем настоящий HTTP-запрос.
+	// 3. Копируем запрос и устанавливаем User-Agent.
+	req = req.Clone(ctx)
+
+	if req.Header == nil {
+		req.Header = make(http.Header)
+	}
+
+	req.Header.Set("User-Agent", t.userAgent)
+
+	// 4. Запоминаем время начала запроса.
+	state := t.sites[origin]
+	state.lastRequest = time.Now()
+	t.sites[origin] = state
+
+	// 5. Выполняем настоящий HTTP-запрос.
 	log.Printf("HTTP request: %s", req.URL)
+
 	return t.transport.RoundTrip(req)
+}
+
+func (t *RateLimitedTransport) siteWait(
+	origin string,
+) time.Duration {
+	state := t.sites[origin]
+
+	if state.lastRequest.IsZero() ||
+		state.crawlDelay <= 0 {
+		return 0
+	}
+
+	nextRequest := state.lastRequest.Add(
+		state.crawlDelay,
+	)
+
+	return max(0, time.Until(nextRequest))
+}
+
+// waitForSite ожидает истечения индивидуальной
+// задержки перед следующим запросом к сайту.
+func (t *RateLimitedTransport) waitForSite(
+	ctx context.Context,
+	origin string,
+) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+
+	wait := t.siteWait(origin)
+
+	if wait <= 0 {
+		return nil
+	}
+
+	timer := time.NewTimer(wait)
+	defer timer.Stop()
+
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+
+	case <-timer.C:
+		return ctx.Err()
+	}
+}
+
+// WaitForURL ожидает разрешённого момента
+// обращения к сайту перед получением аренды.
+func (t *RateLimitedTransport) WaitForURL(
+	ctx context.Context,
+	rawURL string,
+) error {
+	u, err := url.Parse(rawURL)
+	if err != nil {
+		return fmt.Errorf("parse URL: %w", err)
+	}
+
+	origin := urlOrigin(u)
+
+	if err := t.checkSiteCapacity(origin); err != nil {
+		return err
+	}
+
+	wait := t.siteWait(origin)
+
+	if wait > maxPreAcquireWait {
+		return fmt.Errorf(
+			"crawl delay wait for %q is too long: %v",
+			origin,
+			wait,
+		)
+	}
+
+	return t.waitForSite(ctx, origin)
+}
+
+// pruneSites удаляет устаревшие записи сайтов,
+// не имеющих дополнительного Crawl-delay.
+func (t *RateLimitedTransport) pruneSites() {
+	now := time.Now()
+
+	for origin, state := range t.sites {
+		if state.crawlDelay > 0 {
+			continue
+		}
+
+		if now.Sub(state.lastRequest) >= robotsTimeout {
+			delete(t.sites, origin)
+		}
+	}
+}
+
+func (t *RateLimitedTransport) checkSiteCapacity(
+	origin string,
+) error {
+	if _, exists := t.sites[origin]; exists {
+		return nil
+	}
+
+	if len(t.sites) < maxTrackedOrigins {
+		return nil
+	}
+
+	t.pruneSites()
+
+	if len(t.sites) >= maxTrackedOrigins {
+		return fmt.Errorf(
+			"tracked origins limit reached",
+		)
+	}
+
+	return nil
+}
+
+
+================================================================================
+
+.\internal\crawler\transport_test.go:
+
+package crawler
+
+import (
+	"context"
+	"errors"
+	"io"
+	"net/http"
+	"strings"
+	"testing"
+	"testing/synctest"
+	"time"
+)
+
+const transportTestUserAgent = "WordCount/1.0 (test)"
+
+// Используем существующий адаптер robotsTestTransportFunc: реальные
+// RateLimitedTransport и rate.Limiter, но без сетевых соединений.
+func newTransportForTest(t *testing.T, interval time.Duration, base http.RoundTripper) *RateLimitedTransport {
+	t.Helper()
+	transport, err := NewRateLimitedTransport(interval, transportTestUserAgent)
+	if err != nil {
+		t.Fatal(err)
+	}
+	transport.transport = base
+	return transport
+}
+
+func transportTestResponse(req *http.Request, status int, body string) *http.Response {
+	return &http.Response{
+		StatusCode: status,
+		Header:     make(http.Header),
+		Body:       io.NopCloser(strings.NewReader(body)),
+		Request:    req,
+	}
+}
+
+func transportTestRequest(t *testing.T, ctx context.Context, rawURL string) *http.Request {
+	t.Helper()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return req
+}
+
+func transportTestGet(t *testing.T, transport *RateLimitedTransport, rawURL string) {
+	t.Helper()
+	resp, err := transport.RoundTrip(transportTestRequest(t, context.Background(), rawURL))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := resp.Body.Close(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestRateLimitedTransportConstructor(t *testing.T) {
+	for _, tt := range []struct {
+		name     string
+		interval time.Duration
+		agent    string
+		wantErr  bool
+	}{
+		{"valid", 5 * time.Second, transportTestUserAgent, false},
+		{"zero interval", 0, transportTestUserAgent, true},
+		{"negative interval", -time.Second, transportTestUserAgent, true},
+		{"empty user agent", time.Second, "", true},
+		{"whitespace user agent", time.Second, " \t", true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			transport, err := NewRateLimitedTransport(tt.interval, tt.agent)
+			if tt.wantErr {
+				if err == nil {
+					t.Fatal("expected constructor error")
+				}
+				return
+			}
+			if err != nil || transport == nil {
+				t.Fatalf("constructor = (%v, %v)", transport, err)
+			}
+			if transport.sites == nil || transport.limiter == nil || transport.transport == nil {
+				t.Fatal("transport dependencies were not initialized")
+			}
+		})
+	}
+}
+
+func TestRateLimitedTransportSetCrawlDelay(t *testing.T) {
+	transport, err := NewRateLimitedTransport(5*time.Second, transportTestUserAgent)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const a, b = "https://a.example.test", "https://b.example.test"
+	last := time.Now()
+	transport.sites[a] = SiteRateState{lastRequest: last}
+	transport.SetCrawlDelay(b, 30*time.Second)
+	for _, delay := range []time.Duration{15 * time.Second, 60 * time.Second, 0} {
+		transport.SetCrawlDelay(a, delay)
+		state := transport.sites[a]
+		if state.crawlDelay != delay || !state.lastRequest.Equal(last) {
+			t.Errorf("state A = %+v, want delay %v and unchanged lastRequest", state, delay)
+		}
+		if got := transport.sites[b]; got.crawlDelay != 30*time.Second || !got.lastRequest.IsZero() {
+			t.Errorf("state B unexpectedly changed: %+v", got)
+		}
+	}
+}
+
+// Виртуальное время позволяет использовать реальные интервалы 5 и 15 с.
+// Проверяем фактический момент передачи запроса нижележащему транспорту.
+func TestRateLimitedTransportIntervals(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		start := time.Now()
+		var sentAt []time.Duration
+		transport := newTransportForTest(t, 5*time.Second, robotsTestTransportFunc(
+			func(req *http.Request) (*http.Response, error) {
+				sentAt = append(sentAt, time.Since(start))
+				return transportTestResponse(req, http.StatusOK, "OK"), nil
+			},
+		))
+		const a, b = "https://a.example.test", "https://b.example.test"
+		transport.SetCrawlDelay(a, 15*time.Second)
+		transport.SetCrawlDelay(b, 2*time.Second) // Глобальные 5 с строже.
+
+		for i, tt := range []struct {
+			url, origin string
+			at          time.Duration
+		}{
+			{a + "/first", a, 0},
+			{b + "/first", b, 5 * time.Second},
+			{b + "/second", b, 10 * time.Second},
+			{"https://A.EXAMPLE.TEST:443/second?x=1", a, 15 * time.Second},
+			{a + "/third", a, 30 * time.Second},
+			{b + "/third", b, 35 * time.Second},
+		} {
+			transportTestGet(t, transport, tt.url)
+			if len(sentAt) != i+1 {
+				t.Fatalf("requests sent = %d, want %d", len(sentAt), i+1)
+			}
+			// rate.Limiter использует float64: допускаем округление
+			// до микросекунды, но не реальное нарушение задержки.
+			if diff := sentAt[i] - tt.at; diff < -time.Microsecond || diff > time.Microsecond {
+				t.Errorf("request %s sent at %v, want %v", tt.url, sentAt[i], tt.at)
+			}
+			if got := transport.sites[tt.origin].lastRequest; !got.Equal(start.Add(sentAt[i])) {
+				t.Errorf("lastRequest for %s = %v, want %v", tt.origin, got, start.Add(sentAt[i]))
+			}
+		}
+		if len(transport.sites) != 2 {
+			t.Errorf("origin count = %d, want 2", len(transport.sites))
+		}
+	})
+}
+
+func TestRateLimitedTransportUserAgentAndState(t *testing.T) {
+	const origin = "https://example.test"
+	cause := errors.New("network failure")
+	calls := 0
+	transport := newTransportForTest(t, time.Second, robotsTestTransportFunc(
+		func(req *http.Request) (*http.Response, error) {
+			calls++
+			if got := req.UserAgent(); got != transportTestUserAgent {
+				t.Errorf("User-Agent = %q, want %q", got, transportTestUserAgent)
+			}
+			return nil, cause
+		},
+	))
+	req := transportTestRequest(t, context.Background(), origin+"/page")
+	req.Header.Set("User-Agent", "original-agent")
+	before := time.Now()
+	resp, err := transport.RoundTrip(req)
+	if resp != nil || !errors.Is(err, cause) || calls != 1 {
+		t.Fatalf("RoundTrip = (%v, %v), calls = %d", resp, err, calls)
+	}
+	if got := req.UserAgent(); got != "original-agent" {
+		t.Errorf("original request was modified: User-Agent = %q", got)
+	}
+	// Даже неудачная попытка учитывается, а задержка ещё не известна.
+	state, ok := transport.sites[origin]
+	if !ok || state.lastRequest.Before(before) || state.lastRequest.After(time.Now()) || state.crawlDelay != 0 {
+		t.Errorf("unexpected state after failed request: %+v", state)
+	}
+}
+
+// Тело запроса должно закрываться даже при отказе до отправки.
+type transportTestBody struct {
+	io.Reader
+	closed bool
+}
+
+func (b *transportTestBody) Close() error {
+	b.closed = true
+	return nil
+}
+
+func TestRateLimitedTransportCanceledWait(t *testing.T) {
+	for _, tt := range []struct {
+		name      string
+		siteDelay time.Duration
+		interval  time.Duration
+		deadline  bool
+		wantCause error
+		wantStage string
+	}{
+		{"site cancellation", time.Minute, time.Second, false, context.Canceled, "wait for site"},
+		{"site deadline", time.Minute, time.Second, true, context.DeadlineExceeded, "wait for site"},
+		{"global cancellation", 0, time.Minute, false, context.Canceled, "wait for HTTP request"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				const origin = "https://example.test"
+				calls := 0
+				transport := newTransportForTest(t, tt.interval, robotsTestTransportFunc(
+					func(req *http.Request) (*http.Response, error) {
+						calls++
+						if req.Body != nil {
+							_ = req.Body.Close()
+						}
+						return transportTestResponse(req, http.StatusOK, "OK"), nil
+					},
+				))
+				transport.SetCrawlDelay(origin, tt.siteDelay)
+				transportTestGet(t, transport, origin+"/first")
+				last := transport.sites[origin].lastRequest
+				start := time.Now()
+
+				var ctx context.Context
+				var cancel context.CancelFunc
+				if tt.deadline {
+					ctx, cancel = context.WithTimeout(context.Background(), 2*time.Second)
+				} else {
+					ctx, cancel = context.WithCancel(context.Background())
+					go func() {
+						time.Sleep(2 * time.Second)
+						cancel()
+					}()
+				}
+				defer cancel()
+				body := &transportTestBody{Reader: strings.NewReader("test body")}
+				req, err := http.NewRequestWithContext(ctx, http.MethodPost, origin+"/second", body)
+				if err != nil {
+					t.Fatal(err)
+				}
+				resp, err := transport.RoundTrip(req)
+				if resp != nil {
+					_ = resp.Body.Close()
+					t.Error("unexpected response")
+				}
+				if !errors.Is(err, tt.wantCause) || !strings.Contains(err.Error(), tt.wantStage) {
+					t.Errorf("error = %v, want %s: %v", err, tt.wantStage, tt.wantCause)
+				}
+				if got := time.Since(start); got != 2*time.Second {
+					t.Errorf("wait = %v, want 2s", got)
+				}
+				if calls != 1 || !body.closed || !transport.sites[origin].lastRequest.Equal(last) {
+					t.Errorf("canceled attempt: calls=%d, body closed=%v, state=%+v", calls, body.closed, transport.sites[origin])
+				}
+			})
+		})
+	}
+}
+
+// Проверяем настоящую связку двух клиентов, RobotsCache и транспорта.
+// Задержка начинает действовать уже после первого запроса robots.txt,
+// а также сохраняется при перенаправлении обычной страницы.
+func TestRateLimitedTransportRobotsRedirect(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		const origin = "https://example.test"
+		start := time.Now()
+		var paths []string
+		var times []time.Duration
+		transport := newTransportForTest(t, 5*time.Second, robotsTestTransportFunc(
+			func(req *http.Request) (*http.Response, error) {
+				paths = append(paths, req.URL.Path)
+				times = append(times, time.Since(start))
+				switch req.URL.Path {
+				case "/robots.txt":
+					return transportTestResponse(req, http.StatusOK, "User-agent: WordCount\nCrawl-delay: 15\nDisallow: /private/\n"), nil
+				case "/start":
+					resp := transportTestResponse(req, http.StatusFound, "")
+					resp.Header.Set("Location", "/article")
+					return resp, nil
+				case "/article":
+					return transportTestResponse(req, http.StatusOK, "article"), nil
+				default:
+					return nil, errors.New("unexpected request: " + req.URL.String())
+				}
+			},
+		))
+		serviceClient := &http.Client{Transport: transport}
+		cache := NewRobotsCache(serviceClient, "WordCount")
+		cache.SetCrawlDelayHandler(transport.SetCrawlDelay)
+		pageClient := &http.Client{Transport: transport, CheckRedirect: RobotsRedirectPolicy(cache)}
+		allowed, err := cache.Allowed(context.Background(), origin+"/start")
+		if err != nil || !allowed {
+			t.Fatalf("Allowed = (%v, %v)", allowed, err)
+		}
+		if got := transport.sites[origin].crawlDelay; got != 15*time.Second {
+			t.Fatalf("transport crawlDelay = %v, want 15s", got)
+		}
+		// Не используем fetchURL: его 20-секундный таймаут пока не
+		// рассчитан на два последовательных ожидания по 15 секунд.
+		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+		defer cancel()
+		resp, err := pageClient.Do(transportTestRequest(t, ctx, origin+"/start"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		if resp.StatusCode != http.StatusOK || resp.Request.URL.String() != origin+"/article" {
+			t.Errorf("unexpected final response: %+v", resp)
+		}
+		wantPaths := []string{"/robots.txt", "/start", "/article"}
+		wantTimes := []time.Duration{0, 15 * time.Second, 30 * time.Second}
+		if len(paths) != len(wantPaths) {
+			t.Fatalf("HTTP requests = %v, want %v", paths, wantPaths)
+		}
+		for i := range wantPaths {
+			if paths[i] != wantPaths[i] || times[i] != wantTimes[i] {
+				t.Errorf("request %d = %s at %v, want %s at %v", i, paths[i], times[i], wantPaths[i], wantTimes[i])
+			}
+		}
+	})
+}
+
+// Обновление правил меняет задержку, удаление директивы её сбрасывает,
+// а ошибка загрузки не должна отменять прежнее ограничение.
+func TestRateLimitedTransportRobotsRefresh(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		const origin = "https://example.test"
+		status := http.StatusOK
+		rules := "User-agent: WordCount\nCrawl-delay: 10\nDisallow: /private/\n"
+		calls := 0
+		transport := newTransportForTest(t, time.Second, robotsTestTransportFunc(
+			func(req *http.Request) (*http.Response, error) {
+				calls++
+				if req.URL.Path != "/robots.txt" {
+					t.Errorf("unexpected request: %s", req.URL)
+				}
+				return transportTestResponse(req, status, rules), nil
+			},
+		))
+		cache := NewRobotsCache(&http.Client{Transport: transport}, "WordCount")
+		updates := 0
+		cache.SetCrawlDelayHandler(func(origin string, delay time.Duration) {
+			updates++
+			transport.SetCrawlDelay(origin, delay)
+		})
+		for i, tt := range []struct {
+			status    int
+			rules     string
+			wantDelay time.Duration
+			wantErr   bool
+			updates   int
+		}{
+			{http.StatusOK, rules, 10 * time.Second, false, 1},
+			{http.StatusOK, "User-agent: WordCount\nCrawl-delay: 15\nDisallow: /private/\n", 15 * time.Second, false, 2},
+			{http.StatusServiceUnavailable, "", 15 * time.Second, true, 2},
+			{http.StatusOK, "User-agent: WordCount\nDisallow: /private/\n", 0, false, 3},
+			{http.StatusOK, rules, 10 * time.Second, false, 4},
+			{http.StatusNotFound, "", 0, false, 5},
+		} {
+			status, rules = tt.status, tt.rules
+			if i > 0 {
+				entry := cache.entries[origin]
+				entry.expiresAt = time.Now().Add(-time.Second)
+				cache.entries[origin] = entry
+			}
+			for _, path := range []string{"/a", "/b"} {
+				allowed, err := cache.Allowed(context.Background(), origin+path)
+				if (err != nil) != tt.wantErr || allowed == tt.wantErr {
+					t.Fatalf("step %d: Allowed = (%v, %v), want error=%v", i, allowed, err, tt.wantErr)
+				}
+				if got := transport.sites[origin].crawlDelay; got != tt.wantDelay {
+					t.Errorf("step %d: crawlDelay = %v, want %v", i, got, tt.wantDelay)
+				}
+				if updates != tt.updates || calls != i+1 {
+					t.Errorf("step %d: updates=%d, HTTP calls=%d, want %d, %d", i, updates, calls, tt.updates, i+1)
+				}
+			}
+		}
+	})
 }
 
 
@@ -4743,6 +6424,20 @@ import (
 	"net/url"
 	"strings"
 )
+
+// urlOrigin возвращает нормализованную комбинацию
+// схемы, хоста и порта.
+func urlOrigin(u *url.URL) string {
+	originURL := &url.URL{
+		Scheme: u.Scheme,
+		Host:   u.Host,
+	}
+
+	return strings.TrimSuffix(
+		normalizeURL(originURL),
+		"/",
+	)
+}
 
 // normalizeURL приводит абсолютный HTTP/HTTPS URL
 // к единому строковому представлению.

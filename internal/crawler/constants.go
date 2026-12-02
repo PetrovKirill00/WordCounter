@@ -17,4 +17,16 @@ const (
 	// Таймауты RPC-запросов к центральному серверу.
 	acquireTimeout = 5 * time.Second
 	submitTimeout  = 5 * time.Second
+
+	robotsCacheTTL = 24 * time.Hour
+	robotsErrorTTL = 5 * time.Minute
+	robotsTimeout  = 20 * time.Second
+	robotsMaxSize  = 512 * 1024
+
+	maxRedirectRequests = 10
+
+	maxPreAcquireWait = 2 * time.Minute
+
+	maxRobotsEntries  = 1000
+	maxTrackedOrigins = 1000
 )

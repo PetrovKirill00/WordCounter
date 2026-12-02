@@ -65,6 +65,7 @@ func newRunTestCrawler(t *testing.T) (*Crawler, *fakeGRPCClient) {
 			t.Fatal("unexpected NextSeed call")
 			return "", errors.New("unexpected NextSeed call")
 		}),
+		robots: allowAllRobots{},
 	}
 	return c, client
 }

@@ -28,7 +28,36 @@ const (
 	defaultUserAgent    = "WordCount kosyanip@gmail.com"
 
 	defaultHTTPRequestInterval = 5 * time.Second
+
+	robotsProductToken = "WordCount"
 )
+
+func validUserAgent(userAgent string) bool {
+	if strings.ContainsAny(userAgent, "\r\n") {
+		return false
+	}
+
+	fields := strings.Fields(userAgent)
+
+	if len(fields) == 0 {
+		return false
+	}
+
+	product, version, hasVersion := strings.Cut(
+		fields[0],
+		"/",
+	)
+
+	if hasVersion &&
+		(version == "" || strings.Contains(version, "/")) {
+		return false
+	}
+
+	return strings.EqualFold(
+		product,
+		robotsProductToken,
+	)
+}
 
 func main() {
 	id := flag.String("id", "", "crawler id")
@@ -44,6 +73,10 @@ func main() {
 	tokenFile := flag.String("token-file", "", "path to crawler token file")
 
 	flag.Parse()
+
+	if !validUserAgent(*userAgent) {
+		log.Fatal("user-agent must start with " + robotsProductToken)
+	}
 
 	if *id == "" {
 		log.Fatal("crawler id is empty")
@@ -99,21 +132,37 @@ func main() {
 		log.Fatalf("create HTTP transport: %v", err)
 	}
 
-	httpClient := &http.Client{
+	serviceHTTPClient := &http.Client{
 		Transport: transport,
 	}
 
 	seedProvider := crawler.NewWikipediaSeedProvider(
-		httpClient,
+		serviceHTTPClient,
 		*seedEndpoint,
 		*userAgent,
 	)
 
+	robotsCache := crawler.NewRobotsCache(
+		serviceHTTPClient,
+		robotsProductToken,
+	)
+
+	robotsCache.SetCrawlDelayHandler(transport.SetCrawlDelay)
+
+	// HTTP-клиент для скачивания веб-страниц.
+	pageHTTPClient := &http.Client{
+		Transport: transport,
+		CheckRedirect: crawler.RobotsRedirectPolicy(
+			robotsCache,
+		),
+	}
+
 	c := crawler.New(
 		config,
 		grpcClient,
-		httpClient,
+		pageHTTPClient,
 		seedProvider,
+		robotsCache,
 	)
 
 	ctx, stop := signal.NotifyContext(

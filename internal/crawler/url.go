@@ -6,6 +6,20 @@ import (
 	"strings"
 )
 
+// urlOrigin возвращает нормализованную комбинацию
+// схемы, хоста и порта.
+func urlOrigin(u *url.URL) string {
+	originURL := &url.URL{
+		Scheme: u.Scheme,
+		Host:   u.Host,
+	}
+
+	return strings.TrimSuffix(
+		normalizeURL(originURL),
+		"/",
+	)
+}
+
 // normalizeURL приводит абсолютный HTTP/HTTPS URL
 // к единому строковому представлению.
 // Не изменяет исходную структуру URL.

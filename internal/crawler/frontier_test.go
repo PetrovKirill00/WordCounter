@@ -14,6 +14,7 @@ func newTestCrawler(maxFrontier int) *Crawler {
 		nil,
 		nil,
 		nil,
+		nil,
 	)
 }
 

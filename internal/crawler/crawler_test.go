@@ -60,6 +60,17 @@ func (f *fakeGRPCClient) RenewLease(
 // Проверяем соответствие fakeGRPCClient интерфейсу при компиляции.
 var _ pb.WordCountServiceClient = (*fakeGRPCClient)(nil)
 
+type allowAllRobots struct{}
+
+func (allowAllRobots) Allowed(
+	ctx context.Context,
+	rawURL string,
+) (bool, error) {
+	return true, nil
+}
+
+var _ RobotsChecker = allowAllRobots{}
+
 func TestProcessURLSuccess(t *testing.T) {
 	// Запускаем временный HTTP-сервер.
 	var httpCalls atomic.Int32
@@ -91,7 +102,13 @@ func TestProcessURLSuccess(t *testing.T) {
 			LeaseId: "test-lease",
 		},
 	}
-	c := New(Config{CrawlerID: "test-crawler"}, client, httpServer.Client(), nil)
+	c := New(
+		Config{CrawlerID: "test-crawler"},
+		client,
+		httpServer.Client(),
+		nil,
+		allowAllRobots{},
+	)
 
 	// Выполняем настоящую обработку страницы.
 	links, err := c.processURL(context.Background(), rawURL)
@@ -159,7 +176,13 @@ func TestProcessURLRedirect(t *testing.T) {
 			LeaseId: "test-lease",
 		},
 	}
-	c := New(Config{CrawlerID: "test-crawler"}, client, httpServer.Client(), nil)
+	c := New(
+		Config{CrawlerID: "test-crawler"},
+		client,
+		httpServer.Client(),
+		nil,
+		allowAllRobots{},
+	)
 
 	links, err := c.processURL(context.Background(), rawURL)
 	if err != nil {
@@ -279,7 +302,13 @@ func TestProcessURLFailures(t *testing.T) {
 			if tt.acquireErr != nil {
 				client.acquireResponse = nil
 			}
-			c := New(Config{CrawlerID: "test-crawler"}, client, httpServer.Client(), nil)
+			c := New(
+				Config{CrawlerID: "test-crawler"},
+				client,
+				httpServer.Client(),
+				nil,
+				allowAllRobots{},
+			)
 			rawURL := httpServer.URL + "/page"
 
 			links, err := c.processURL(context.Background(), rawURL)

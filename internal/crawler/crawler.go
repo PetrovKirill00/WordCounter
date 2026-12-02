@@ -19,6 +19,10 @@ type Config struct {
 	MaxSeen     int
 }
 
+type RobotsChecker interface {
+	Allowed(ctx context.Context, rawURL string) (bool, error)
+}
+
 type Crawler struct {
 	config Config
 
@@ -34,6 +38,12 @@ type Crawler struct {
 	httpClient *http.Client
 
 	seedProvider SeedProvider
+
+	robots RobotsChecker
+}
+
+type URLWaiter interface {
+	WaitForURL(ctx context.Context, rawURL string) error
 }
 
 func New(
@@ -41,6 +51,7 @@ func New(
 	grpcClient pb.WordCountServiceClient,
 	httpClient *http.Client,
 	seedProvider SeedProvider,
+	robots RobotsChecker,
 ) *Crawler {
 	return &Crawler{
 		config:       config,
@@ -49,6 +60,7 @@ func New(
 		grpcClient:   grpcClient,
 		httpClient:   httpClient,
 		seedProvider: seedProvider,
+		robots:       robots,
 	}
 }
 
@@ -77,6 +89,9 @@ func (c *Crawler) Run(ctx context.Context) error {
 	}
 	if c.seedProvider == nil {
 		return errors.New("seed provider is nil")
+	}
+	if c.robots == nil {
+		return errors.New("robots checker is nil")
 	}
 
 	for {
@@ -147,6 +162,26 @@ func (c *Crawler) processURL(
 	ctx context.Context,
 	rawURL string,
 ) ([]string, error) {
+	// Проверяем правила robots.txt.
+	allowed, err := c.robots.Allowed(ctx, rawURL)
+	if err != nil {
+		return nil, fmt.Errorf("check robots.txt: %w", err)
+	}
+
+	if !allowed {
+		log.Printf("robots.txt disallows URL %q", rawURL)
+		return nil, nil
+	}
+
+	// Ожидаем разрешения сайта до получения аренды.
+	if waiter, ok := c.httpClient.Transport.(URLWaiter); ok {
+		if err := waiter.WaitForURL(ctx, rawURL); err != nil {
+			return nil, fmt.Errorf(
+				"wait before acquire URL: %w", err,
+			)
+		}
+	}
+
 	// Запрашиваем аренду URL:
 	acquireCtx, acquireCancel := context.WithTimeout(
 		ctx,
