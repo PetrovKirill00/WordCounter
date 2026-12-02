@@ -93,6 +93,7 @@ func main() {
 
 	transport, err := crawler.NewRateLimitedTransport(
 		defaultHTTPRequestInterval,
+		*userAgent,
 	)
 	if err != nil {
 		log.Fatalf("create HTTP transport: %v", err)
