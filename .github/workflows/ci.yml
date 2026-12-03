@@ -1,0 +1,61 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-and-test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: wordcount
+          POSTGRES_PASSWORD: testpassword
+          POSTGRES_DB: wordcount_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U wordcount -d wordcount_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+
+    env:
+      WORDCOUNT_TEST_DATABASE_URL: postgresql://wordcount:testpassword@127.0.0.1:5432/wordcount_test?sslmode=disable
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+
+      - name: Set up Go
+        uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: go.sum
+
+      - name: Initialize database
+        run: |
+          docker exec -i "${{ job.services.postgres.id }}" \
+            psql -U wordcount -d wordcount_test \
+            -v ON_ERROR_STOP=1 \
+            < migrations/001_init.sql
+
+      - name: Download dependencies
+        run: go mod download
+
+      - name: Build
+        run: go build ./...
+
+      - name: Static analysis
+        run: go vet ./...
+
+      - name: Run tests
+        run: go test ./... -count=1 -short -v
