@@ -5,10 +5,11 @@ import "time"
 const (
 	// HTTP: таймауты включают ожидание
 	// разрешения Rate Limiter.
-	seedTimeout      = 20 * time.Second
-	fetchTimeout     = 20 * time.Second
-	maxPageSize      = 1024 * 1024 // 1 MiB
-	httpRequestBurst = 1
+	seedTimeout       = 20 * time.Second
+	fetchTimeout      = 20 * time.Second
+	maxPageSize       = 1024 * 1024 // 1 MiB
+	httpRequestBurst  = 1
+	httpRetryMinDelay = 5 * time.Minute
 
 	// Повторное получение начального URL.
 	seedErrorDelay     = 5 * time.Second

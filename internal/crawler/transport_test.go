@@ -363,6 +363,11 @@ func TestRateLimitedTransportRobotsRefresh(t *testing.T) {
 			{http.StatusNotFound, "", 0, false, 5},
 		} {
 			status, rules = tt.status, tt.rules
+			// После 503 транспорт сохраняет запрет на новые запросы.
+			// Продвигаем виртуальные часы, прежде чем имитировать обновление.
+			if wait := time.Until(transport.sites[origin].retryAt); wait > 0 {
+				time.Sleep(wait)
+			}
 			if i > 0 {
 				entry := cache.entries[origin]
 				entry.expiresAt = time.Now().Add(-time.Second)

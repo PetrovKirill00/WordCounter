@@ -6,8 +6,6 @@ import (
 	"io"
 	"net/http"
 	"net/url"
-	"strconv"
-	"strings"
 	"time"
 
 	"github.com/temoto/robotstxt"
@@ -44,52 +42,6 @@ func (r *RobotsCache) SetCrawlDelayHandler(
 	handler func(string, time.Duration) error,
 ) {
 	r.onCrawlDelay = handler
-}
-
-// robotsRetryAt определяет момент, не раньше которого
-// можно повторить загрузку robots.txt.
-func robotsRetryAt(
-	now time.Time,
-	retryAfter string,
-) time.Time {
-	retryAt := now.Add(robotsErrorTTL)
-
-	retryAfter = strings.TrimSpace(retryAfter)
-
-	if retryAfter == "" {
-		return retryAt
-	}
-
-	// 1. Пытаемся интерпретировать значение
-	// как количество секунд.
-	seconds, err := strconv.ParseUint(retryAfter, 10, 64)
-
-	if err == nil {
-		// Защищаем time.Duration от переполнения.
-		if seconds > uint64((1<<63-1)/time.Second) {
-			return now.Add(time.Duration(1<<63 - 1))
-		}
-
-		serverRetryAt := now.Add(
-			time.Duration(seconds) * time.Second,
-		)
-
-		if serverRetryAt.After(retryAt) {
-			return serverRetryAt
-		}
-
-		return retryAt
-	}
-
-	// 2. Пытаемся интерпретировать значение
-	// как абсолютную HTTP-дату.
-	serverRetryAt, err := http.ParseTime(retryAfter)
-
-	if err == nil && serverRetryAt.After(retryAt) {
-		return serverRetryAt
-	}
-
-	return retryAt
 }
 
 // loadRobots загружает robots.txt и возвращает
@@ -140,14 +92,15 @@ func (r *RobotsCache) loadRobots(
 
 	default:
 		return RobotsEntry{
-			expiresAt: robotsRetryAt(
-				time.Now(),
-				resp.Header.Get("Retry-After"),
-			),
-		}, fmt.Errorf(
-			"unexpected robots HTTP status: %d",
-			resp.StatusCode,
-		)
+				expiresAt: retryAfterAt(
+					time.Now(),
+					resp.Header.Get("Retry-After"),
+					robotsErrorTTL,
+				),
+			}, fmt.Errorf(
+				"unexpected robots HTTP status: %d",
+				resp.StatusCode,
+			)
 	}
 
 	// 5. Читаем содержимое с ограничением размера.
@@ -227,7 +180,7 @@ func (r *RobotsCache) getGroup(
 
 		if handlerErr != nil {
 			entry = RobotsEntry{}
-			
+
 			err = fmt.Errorf(
 				"set crawl delay: %w",
 				handlerErr,

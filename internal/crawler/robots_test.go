@@ -201,7 +201,7 @@ func TestRobotsNegativeCache(t *testing.T) {
 	}
 }
 
-func TestRobotsRetryAt(t *testing.T) {
+func TestRetryAfterAt(t *testing.T) {
 	now := time.Date(2026, 12, 2, 12, 0, 0, 0, time.UTC)
 	for _, tt := range []struct {
 		name  string
@@ -216,9 +216,10 @@ func TestRobotsRetryAt(t *testing.T) {
 		{"HTTP date", now.Add(time.Hour).Format(http.TimeFormat), now.Add(time.Hour)},
 		{"past HTTP date", now.Add(-time.Hour).Format(http.TimeFormat), now.Add(robotsErrorTTL)},
 		{"duration overflow", "18446744073709551615", now.Add(time.Duration(1<<63 - 1))},
+		{"uint64 overflow", "18446744073709551616", now.Add(time.Duration(1<<63 - 1))},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			if got := robotsRetryAt(now, tt.value); !got.Equal(tt.want) {
+			if got := retryAfterAt(now, tt.value, robotsErrorTTL); !got.Equal(tt.want) {
 				t.Errorf("retry at = %v, want %v", got, tt.want)
 			}
 		})

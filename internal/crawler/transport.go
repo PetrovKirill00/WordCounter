@@ -15,6 +15,7 @@ import (
 type SiteRateState struct {
 	crawlDelay  time.Duration
 	lastRequest time.Time
+	retryAt     time.Time
 }
 
 type RateLimitedTransport struct {
@@ -119,7 +120,33 @@ func (t *RateLimitedTransport) RoundTrip(
 	// 5. Выполняем настоящий HTTP-запрос.
 	log.Printf("HTTP request: %s", req.URL)
 
-	return t.transport.RoundTrip(req)
+	resp, err := t.transport.RoundTrip(req)
+	if err != nil {
+		return nil, err
+	}
+
+	// 6. Учитываем временный запрет на обращения к origin.
+	switch resp.StatusCode {
+	case http.StatusTooManyRequests, http.StatusServiceUnavailable:
+		retryAt := retryAfterAt(
+			time.Now(),
+			resp.Header.Get("Retry-After"),
+			httpRetryMinDelay,
+		)
+
+		state := t.sites[origin]
+		if retryAt.After(state.retryAt) {
+			state.retryAt = retryAt
+			t.sites[origin] = state
+		}
+
+		log.Printf(
+			"HTTP %d: origin %q blocked until %v",
+			resp.StatusCode, origin, state.retryAt,
+		)
+	}
+
+	return resp, nil
 }
 
 func (t *RateLimitedTransport) siteWait(
@@ -127,14 +154,19 @@ func (t *RateLimitedTransport) siteWait(
 ) time.Duration {
 	state := t.sites[origin]
 
-	if state.lastRequest.IsZero() ||
-		state.crawlDelay <= 0 {
-		return 0
-	}
+	nextRequest := state.retryAt
 
-	nextRequest := state.lastRequest.Add(
-		state.crawlDelay,
-	)
+	if !state.lastRequest.IsZero() &&
+		state.crawlDelay > 0 {
+
+		crawlDelayUntil := state.lastRequest.Add(
+			state.crawlDelay,
+		)
+
+		if crawlDelayUntil.After(nextRequest) {
+			nextRequest = crawlDelayUntil
+		}
+	}
 
 	return max(0, time.Until(nextRequest))
 }
@@ -188,7 +220,7 @@ func (t *RateLimitedTransport) WaitForURL(
 
 	if wait > maxPreAcquireWait {
 		return fmt.Errorf(
-			"crawl delay wait for %q is too long: %v",
+			"site wait for %q is too long: %v",
 			origin,
 			wait,
 		)
@@ -198,12 +230,16 @@ func (t *RateLimitedTransport) WaitForURL(
 }
 
 // pruneSites удаляет устаревшие записи сайтов,
-// не имеющих дополнительного Crawl-delay.
+// не имеющих дополнительного Crawl-delay или действующего Retry-After.
 func (t *RateLimitedTransport) pruneSites() {
 	now := time.Now()
 
 	for origin, state := range t.sites {
 		if state.crawlDelay > 0 {
+			continue
+		}
+
+		if state.retryAt.After(now) {
 			continue
 		}
 
