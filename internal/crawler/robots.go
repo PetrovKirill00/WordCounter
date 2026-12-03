@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"time"
@@ -92,15 +93,15 @@ func (r *RobotsCache) loadRobots(
 
 	default:
 		return RobotsEntry{
-				expiresAt: retryAfterAt(
-					time.Now(),
-					resp.Header.Get("Retry-After"),
-					robotsErrorTTL,
-				),
-			}, fmt.Errorf(
-				"unexpected robots HTTP status: %d",
-				resp.StatusCode,
-			)
+			expiresAt: retryAfterAt(
+				time.Now(),
+				resp.Header.Get("Retry-After"),
+				robotsErrorTTL,
+			),
+		}, fmt.Errorf(
+			"unexpected robots HTTP status: %d",
+			resp.StatusCode,
+		)
 	}
 
 	// 5. Читаем содержимое с ограничением размера.
@@ -214,6 +215,15 @@ func (r *RobotsCache) getGroup(
 
 	// 4. Кешируем результат.
 	r.entries[origin] = entry
+
+	if entry.loadErr == nil && entry.group != nil {
+		slog.Debug(
+			"robots rules loaded",
+			"origin", origin,
+			"crawl_delay", entry.group.CrawlDelay,
+			"cache_ttl", time.Until(entry.expiresAt).Round(time.Second),
+		)
+	}
 
 	// 5. Возвращаем сохранённый результат.
 	return entry.group, entry.loadErr

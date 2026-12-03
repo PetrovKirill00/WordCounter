@@ -30,4 +30,15 @@ const (
 
 	maxRobotsEntries  = 1000
 	maxTrackedOrigins = 1000
+
+	httpDialTimeout = 20 * time.Second
+
+	acquireMaxAttempts       = 4
+	acquireRetryInitialDelay = time.Second
+	acquireRetryMaxDelay     = 30 * time.Second
+
+	submitMaxAttempts       = 3
+	submitRetryInitialDelay = time.Second
+
+	
 )

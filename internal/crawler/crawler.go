@@ -4,7 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log"
+	"log/slog"
 	"net/http"
 	"time"
 
@@ -17,6 +17,7 @@ type Config struct {
 
 	MaxFrontier int
 	MaxSeen     int
+	MaxPages    int
 }
 
 type RobotsChecker interface {
@@ -93,11 +94,27 @@ func (c *Crawler) Run(ctx context.Context) error {
 	if c.robots == nil {
 		return errors.New("robots checker is nil")
 	}
+	if c.config.MaxPages < 0 {
+		return errors.New("MaxPages must not be negative")
+	}
 
+	processedPages := 0
 	for {
 		// Проверяем контекст.
 		if err := ctx.Err(); err != nil {
 			return err
+		}
+
+		// Проверяем ограничение количества страниц.
+		if c.config.MaxPages > 0 &&
+			processedPages >= c.config.MaxPages {
+
+			slog.Info(
+				"page limit reached",
+				"attempted_pages", processedPages,
+			)
+
+			return nil
 		}
 
 		// Если frontier пуст, получаем новый SeedURL.
@@ -108,7 +125,11 @@ func (c *Crawler) Run(ctx context.Context) error {
 					return ctx.Err()
 				}
 
-				log.Printf("get seed URL: %v", err)
+				slog.Warn(
+					"seed request failed",
+					"error", err,
+					"retry_in", seedErrorDelay,
+				)
 
 				select {
 				case <-ctx.Done():
@@ -118,6 +139,10 @@ func (c *Crawler) Run(ctx context.Context) error {
 				}
 			}
 
+			slog.Info(
+				"seed URL received",
+				"url", newSeed,
+			)
 			c.enqueue(newSeed)
 
 			// SeedURL мог уже присутствовать в seen.
@@ -137,6 +162,8 @@ func (c *Crawler) Run(ctx context.Context) error {
 			continue
 		}
 
+		processedPages++
+
 		// Обрабатываем страницу.
 		newURLs, err := c.processURL(ctx, curURL)
 		if err != nil {
@@ -144,7 +171,11 @@ func (c *Crawler) Run(ctx context.Context) error {
 				return ctx.Err()
 			}
 
-			log.Printf("process URL %q: %v", curURL, err)
+			slog.Warn(
+				"page processing failed",
+				"url", curURL,
+				"error", err,
+			)
 			continue
 		}
 
@@ -162,6 +193,7 @@ func (c *Crawler) processURL(
 	ctx context.Context,
 	rawURL string,
 ) ([]string, error) {
+	start := time.Now()
 	// Проверяем правила robots.txt.
 	allowed, err := c.robots.Allowed(ctx, rawURL)
 	if err != nil {
@@ -169,7 +201,10 @@ func (c *Crawler) processURL(
 	}
 
 	if !allowed {
-		log.Printf("robots.txt disallows URL %q", rawURL)
+		slog.Debug(
+			"URL disallowed by robots.txt",
+			"url", rawURL,
+		)
 		return nil, nil
 	}
 
@@ -182,29 +217,16 @@ func (c *Crawler) processURL(
 		}
 	}
 
-	// Запрашиваем аренду URL:
-	acquireCtx, acquireCancel := context.WithTimeout(
-		ctx,
-		acquireTimeout,
-	)
-	response, err := c.grpcClient.AcquireURL(
-		acquireCtx,
-		&pb.AcquireURLRequest{
-			CrawlerId: c.config.CrawlerID,
-			Url:       rawURL,
-		},
-	)
-
-	acquireCancel()
-
+	// Запрашиваем аренду URL с повторными попытками.
+	response, err := c.acquireURLWithRetry(ctx, rawURL)
 	if err != nil {
-		return nil, fmt.Errorf("acquire URL: %w", err)
+		return nil, err
 	}
 
-	log.Printf(
-		"AcquireURL %q: %v",
-		rawURL,
-		response.GetStatus(),
+	slog.Debug(
+		"AcquireURL response",
+		"url", rawURL,
+		"status", response.GetStatus().String(),
 	)
 	// Проверяем результат получения аренды
 	switch response.GetStatus() {
@@ -249,13 +271,9 @@ func (c *Crawler) processURL(
 	}
 
 	// Отправляем результаты на сервер
-	submitCtx, submitCancel := context.WithTimeout(
+	// с повторными попытками.
+	err = c.submitResultWithRetry(
 		ctx,
-		submitTimeout,
-	)
-
-	_, err = c.grpcClient.SubmitResult(
-		submitCtx,
 		&pb.SubmitResultRequest{
 			CrawlerId:  c.config.CrawlerID,
 			Url:        rawURL,
@@ -264,11 +282,24 @@ func (c *Crawler) processURL(
 		},
 	)
 
-	submitCancel()
-
 	if err != nil {
-		return nil, fmt.Errorf("submit result: %w", err)
+		return nil, err
 	}
+
+	var totalWords int64
+
+	for _, count := range counts {
+		totalWords += count
+	}
+
+	slog.Info(
+		"page processed",
+		"url", rawURL,
+		"words", totalWords,
+		"unique_words", len(counts),
+		"links", len(links),
+		"duration", time.Since(start).Round(time.Millisecond),
+	)
 
 	return links, nil
 }
@@ -281,6 +312,10 @@ func (c *Crawler) enqueue(url string) {
 	}
 	if len(c.seen) >= c.config.MaxSeen {
 		// Если seen переполнен — очистить его.
+		slog.Debug(
+			"seen reset",
+			"size", len(c.seen),
+		)
 		clear(c.seen)
 	}
 	// 4. Добавить URL в seen.

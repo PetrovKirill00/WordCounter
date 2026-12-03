@@ -147,6 +147,7 @@ func TestFetchURLRedirect(t *testing.T) {
 	})
 
 	mux.HandleFunc("/news/index.html", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		_, _ = io.WriteString(w, body)
 	})
 
@@ -201,6 +202,7 @@ func TestFetchURLInvalidURL(t *testing.T) {
 func TestFetchURLCanceled(t *testing.T) {
 	srv := httptest.NewServer(
 		http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
 			_, _ = io.WriteString(w, "Hello")
 		}),
 	)
@@ -228,6 +230,7 @@ func TestFetchURLDeadline(t *testing.T) {
 			case <-r.Context().Done():
 				return
 			case <-time.After(2 * time.Second):
+				w.Header().Set("Content-Type", "text/html; charset=utf-8")
 				_, _ = io.WriteString(w, "Slow response")
 			}
 		}),
@@ -257,6 +260,7 @@ func TestFetchURLReadError(t *testing.T) {
 		http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			// Обещаем отправить 100 байт,
 			// но отправляем значительно меньше.
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
 			w.Header().Set("Content-Length", "100")
 			_, _ = io.WriteString(w, "short body")
 		}),

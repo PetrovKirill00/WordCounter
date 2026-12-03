@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"strings"
 	"time"
 
@@ -171,6 +172,36 @@ func (s *PostgresStorage) SubmitResult(
 	)
 
 	if errors.Is(err, pgx.ErrNoRows) {
+		// Проверяем, не был ли этот результат
+		// уже успешно сохранён ранее.
+		page, err := qtx.GetPage(ctx, url)
+
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrSubmitLeaseNotActive
+		}
+
+		if err != nil {
+			return fmt.Errorf(
+				"get page after failed completion: %w",
+				err,
+			)
+		}
+
+		if page.CompletedAt.Valid &&
+			page.CrawlerID == crawlerID &&
+			page.LeaseID.String() == leaseID {
+
+			slog.Debug(
+				"duplicate submission acknowledged",
+				"crawler_id", crawlerID,
+				"url", url,
+			)
+
+			// Результат этой аренды уже сохранён.
+			// Повторно прибавлять слова не нужно.
+			return nil
+		}
+
 		return ErrSubmitLeaseNotActive
 	}
 	if err != nil {

@@ -3,7 +3,7 @@ package server
 import (
 	"context"
 	"errors"
-	"log"
+	"log/slog"
 	"strings"
 
 	pb "github.com/PetrovKirill00/WordCounter/gen/go/wordcount/v1"
@@ -46,12 +46,24 @@ func (s *Server) AcquireURL(
 	)
 
 	if err != nil {
-		log.Printf("acquire URL: %v", err)
+		slog.Error(
+			"acquire URL failed",
+			"crawler_id", req.GetCrawlerId(),
+			"url", req.GetUrl(),
+			"error", err,
+		)
 		return nil, status.Error(
 			codes.Internal,
 			"failed to acquire URL",
 		)
 	}
+
+	slog.Debug(
+		"AcquireURL result",
+		"crawler_id", req.GetCrawlerId(),
+		"url", req.GetUrl(),
+		"status", result.Status,
+	)
 
 	// Преобразуем результат хранилища в protobuf-ответ
 	switch result.Status {
@@ -74,6 +86,12 @@ func (s *Server) AcquireURL(
 		}, nil
 
 	default:
+		slog.Error(
+			"unknown acquire status",
+			"crawler_id", req.GetCrawlerId(),
+			"url", req.GetUrl(),
+			"status", result.Status,
+		)
 		return nil, status.Error(
 			codes.Internal,
 			"unknown acquire status",
@@ -121,6 +139,11 @@ func (s *Server) RenewLease(
 
 	// Аренда не найдена среди действующих или больше не принадлежит crawler'у
 	if errors.Is(err, storage.ErrLeaseNotRenewable) {
+		slog.Debug(
+			"lease renewal rejected",
+			"crawler_id", req.GetCrawlerId(),
+			"url", req.GetUrl(),
+		)
 		return nil, status.Error(
 			codes.FailedPrecondition,
 			"lease is not active",
@@ -129,12 +152,24 @@ func (s *Server) RenewLease(
 
 	// Ошибка выполнения операции с PostgreSQL
 	if err != nil {
-		log.Printf("renew lease: %v", err)
+		slog.Error(
+			"renew lease failed",
+			"crawler_id", req.GetCrawlerId(),
+			"url", req.GetUrl(),
+			"error", err,
+		)
 		return nil, status.Error(
 			codes.Internal,
 			"failed to renew lease",
 		)
 	}
+
+	slog.Debug(
+		"lease renewed",
+		"crawler_id", req.GetCrawlerId(),
+		"url", req.GetUrl(),
+		"expires_at", expiresAt.Local().Format("15:04:05"),
+	)
 
 	// Продление прошло успешно
 	// Преобразуем time.Time в protobuf Timestamp
@@ -151,13 +186,13 @@ func (s *Server) SubmitResult(
 	if req == nil {
 		return nil, status.Error(codes.InvalidArgument, "req is nil")
 	}
-	if (strings.TrimSpace(req.GetCrawlerId()) == "") {
+	if strings.TrimSpace(req.GetCrawlerId()) == "" {
 		return nil, status.Error(codes.InvalidArgument, "crawler_id is empty")
 	}
-	if (strings.TrimSpace(req.GetUrl()) == "") {
+	if strings.TrimSpace(req.GetUrl()) == "" {
 		return nil, status.Error(codes.InvalidArgument, "url is empty")
 	}
-	if (strings.TrimSpace(req.GetLeaseId()) == "") {
+	if strings.TrimSpace(req.GetLeaseId()) == "" {
 		return nil, status.Error(codes.InvalidArgument, "lease_id is empty")
 	}
 
@@ -172,6 +207,11 @@ func (s *Server) SubmitResult(
 
 	// Crawler передал неположительное количество слов
 	if errors.Is(err, storage.ErrInvalidWordCounts) {
+		slog.Warn(
+			"invalid word counts",
+			"crawler_id", req.GetCrawlerId(),
+			"url", req.GetUrl(),
+		)
 		return nil, status.Error(
 			codes.InvalidArgument,
 			err.Error(),
@@ -180,6 +220,12 @@ func (s *Server) SubmitResult(
 
 	// Аренда недействительна или страница уже обработана
 	if errors.Is(err, storage.ErrSubmitLeaseNotActive) {
+		slog.Warn(
+			"result rejected",
+			"crawler_id", req.GetCrawlerId(),
+			"url", req.GetUrl(),
+			"reason", "lease is not active",
+		)
 		return nil, status.Error(
 			codes.FailedPrecondition,
 			"lease is not active or page is already completed",
@@ -188,12 +234,24 @@ func (s *Server) SubmitResult(
 
 	// Ошибка при сохранении результатов в PostgreSQL
 	if err != nil {
-		log.Printf("submit result: %v", err)
+		slog.Error(
+			"submit result failed",
+			"crawler_id", req.GetCrawlerId(),
+			"url", req.GetUrl(),
+			"error", err,
+		)
 		return nil, status.Error(
 			codes.Internal,
 			"failed to submit result",
 		)
 	}
+
+	slog.Debug(
+		"result accepted",
+		"crawler_id", req.GetCrawlerId(),
+		"url", req.GetUrl(),
+		"unique_words", len(req.GetWordCounts()),
+	)
 
 	// Транзакция успешно завершена
 	return &pb.SubmitResultResponse{}, nil

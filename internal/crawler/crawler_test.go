@@ -160,6 +160,7 @@ func TestProcessURLRedirect(t *testing.T) {
 			case "/start":
 				http.Redirect(w, r, "/articles/index.html", http.StatusFound)
 			case "/articles/index.html":
+				w.Header().Set("Content-Type", "text/html; charset=utf-8")
 				fmt.Fprint(w, `<html><body><a href="next.html">Next</a></body></html>`)
 			default:
 				t.Errorf("unexpected HTTP path: %s", r.URL.Path)
@@ -220,6 +221,7 @@ func TestProcessURLFailures(t *testing.T) {
 		acquireErr      error
 		submitErr       error
 		httpStatus      int
+		contentType     string
 		wantErr         string
 		wantCause       error
 		wantHTTPCalls   int32
@@ -251,7 +253,7 @@ func TestProcessURLFailures(t *testing.T) {
 		{
 			name:       "acquire error",
 			acquireErr: acquireErr,
-			wantErr:    "acquire URL:",
+			wantErr:    "acquire URL after 1 attempt(s):",
 			wantCause:  acquireErr,
 		},
 		{
@@ -263,11 +265,19 @@ func TestProcessURLFailures(t *testing.T) {
 			wantHTTPCalls: 1,
 		},
 		{
+			name:          "unsupported content type",
+			status:        pb.AcquireURLStatus_ACQUIRE_URL_STATUS_ACQUIRED,
+			leaseID:       "test-lease",
+			contentType:   "application/pdf",
+			wantErr:       "fetch URL: unsupported Content-Type",
+			wantHTTPCalls: 1,
+		},
+		{
 			name:            "submit error",
 			status:          pb.AcquireURLStatus_ACQUIRE_URL_STATUS_ACQUIRED,
 			leaseID:         "test-lease",
 			submitErr:       submitErr,
-			wantErr:         "submit result:",
+			wantErr:         "submit result after 1 attempt(s):",
 			wantCause:       submitErr,
 			wantHTTPCalls:   1,
 			wantSubmitCalls: 1,
@@ -286,6 +296,11 @@ func TestProcessURLFailures(t *testing.T) {
 						w.WriteHeader(tt.httpStatus)
 						return
 					}
+					contentType := tt.contentType
+					if contentType == "" {
+						contentType = "text/html; charset=utf-8"
+					}
+					w.Header().Set("Content-Type", contentType)
 					fmt.Fprint(w, `<html><body><a href="/next">Next</a></body></html>`)
 				},
 			))

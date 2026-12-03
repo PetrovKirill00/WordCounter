@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"mime"
 	"net/http"
 )
 
@@ -50,6 +51,25 @@ func (c *Crawler) fetchURL(
 		return FetchedPage{}, fmt.Errorf(
 			"unexpected HTTP status: %d",
 			resp.StatusCode,
+		)
+	}
+
+	// Проверяем тип содержимого.
+	contentType := resp.Header.Get("Content-Type")
+
+	mediaType, _, err := mime.ParseMediaType(contentType)
+	if err != nil {
+		return FetchedPage{}, fmt.Errorf(
+			"parse Content-Type %q: %w",
+			contentType,
+			err,
+		)
+	}
+
+	if mediaType != "text/html" {
+		return FetchedPage{}, fmt.Errorf(
+			"unsupported Content-Type: %q",
+			mediaType,
 		)
 	}
 

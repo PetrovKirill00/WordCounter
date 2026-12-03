@@ -6,7 +6,8 @@ import (
 	"crypto/subtle"
 	"encoding/hex"
 	"fmt"
-	"log"
+	"log/slog"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -113,6 +114,11 @@ func NewAuthenticator(
 		return nil, err
 	}
 
+	slog.Info(
+		"token hashes loaded",
+		"registered_crawlers", len(hashes),
+	)
+
 	return &Authenticator{
 		dir:         dir,
 		tokenHashes: hashes,
@@ -126,8 +132,21 @@ func (a *Authenticator) Reload() error {
 	}
 
 	a.mu.Lock()
+
+	changed := !maps.Equal(a.tokenHashes, hashes)
+	previousCount := len(a.tokenHashes)
+
 	a.tokenHashes = hashes
+
 	a.mu.Unlock()
+
+	if changed {
+		slog.Info(
+			"token hashes updated",
+			"previous_count", previousCount,
+			"registered_crawlers", len(hashes),
+		)
+	}
 
 	return nil
 }
@@ -146,9 +165,10 @@ func (a *Authenticator) Run(
 
 		case <-ticker.C:
 			if err := a.Reload(); err != nil {
-				log.Printf(
-					"reload token hashes: %v",
-					err,
+				slog.Warn(
+					"token reload failed",
+					"error", err,
+					"retry_in", interval,
 				)
 			}
 		}

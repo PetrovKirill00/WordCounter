@@ -5,3 +5,4 @@
 /token_hashes/
 /tokens/
 project_dump.txt
+*.patch

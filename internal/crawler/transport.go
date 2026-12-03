@@ -3,7 +3,7 @@ package crawler
 import (
 	"context"
 	"fmt"
-	"log"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"strings"
@@ -56,8 +56,13 @@ func NewRateLimitedTransport(
 		return nil, fmt.Errorf("user agent must not be empty")
 	}
 
+	baseTransport := http.DefaultTransport.(*http.Transport).Clone()
+
+	baseTransport.Proxy = nil
+	baseTransport.DialContext = safeDialContext
+
 	return &RateLimitedTransport{
-		transport: http.DefaultTransport,
+		transport: baseTransport,
 		userAgent: userAgent,
 		limiter: rate.NewLimiter(
 			rate.Every(interval),
@@ -118,7 +123,11 @@ func (t *RateLimitedTransport) RoundTrip(
 	t.sites[origin] = state
 
 	// 5. Выполняем настоящий HTTP-запрос.
-	log.Printf("HTTP request: %s", req.URL)
+	slog.Debug(
+		"HTTP request",
+		"method", req.Method,
+		"url", req.URL.String(),
+	)
 
 	resp, err := t.transport.RoundTrip(req)
 	if err != nil {
@@ -140,9 +149,12 @@ func (t *RateLimitedTransport) RoundTrip(
 			t.sites[origin] = state
 		}
 
-		log.Printf(
-			"HTTP %d: origin %q blocked until %v",
-			resp.StatusCode, origin, state.retryAt,
+		slog.Warn(
+			"HTTP cooldown",
+			"origin", origin,
+			"status", resp.StatusCode,
+			"retry_at", state.retryAt.Format("15:04:05"),
+			"retry_in", time.Until(state.retryAt).Round(time.Second),
 		)
 	}
 
@@ -186,6 +198,12 @@ func (t *RateLimitedTransport) waitForSite(
 	if wait <= 0 {
 		return nil
 	}
+
+	slog.Debug(
+		"waiting for site",
+		"origin", origin,
+		"duration", wait.Round(time.Millisecond),
+	)
 
 	timer := time.NewTimer(wait)
 	defer timer.Stop()

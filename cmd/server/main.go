@@ -2,7 +2,10 @@ package main
 
 import (
 	"context"
-	"log"
+	"errors"
+	"flag"
+	"fmt"
+	"log/slog"
 	"net"
 	"os"
 	"os/signal"
@@ -12,6 +15,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/PetrovKirill00/WordCounter/internal/auth"
+	"github.com/PetrovKirill00/WordCounter/internal/logging"
 	"github.com/PetrovKirill00/WordCounter/internal/server"
 	"github.com/PetrovKirill00/WordCounter/internal/storage"
 	"google.golang.org/grpc"
@@ -19,7 +23,7 @@ import (
 )
 
 const (
-	databaseURLEnv = "WORDCOUNT_TEST_DATABASE_URL"
+	databaseURLEnv = "WORDCOUNT_DATABASE_URL"
 	listenAddr     = "127.0.0.1:50051"
 	tlsCertPath    = "certs/server.crt"
 	tlsKeyPath     = "certs/server.key"
@@ -29,63 +33,91 @@ const (
 )
 
 func main() {
+	if err := run(); err != nil {
+		slog.Error(
+			"server failed",
+			"error", err,
+		)
 
-	// Получаем строку подключения к PostgreSQL
-	databaseURL := os.Getenv(databaseURLEnv)
-	if databaseURL == "" {
-		log.Fatal(databaseURLEnv + " is not set")
+		os.Exit(1)
+	}
+}
+
+func run() error {
+	logLevel := flag.String(
+		"log-level",
+		"info",
+		"logging level: debug, info, warn, error",
+	)
+
+	flag.Parse()
+
+	if err := logging.Init(*logLevel); err != nil {
+		return fmt.Errorf("initialize logging: %w", err)
 	}
 
-	// Корректное завершение по ctrl+c
+	// Получаем строку подключения к PostgreSQL.
+	databaseURL := os.Getenv(databaseURLEnv)
+	if databaseURL == "" {
+		return fmt.Errorf("%s is not set", databaseURLEnv)
+	}
+
+	// Корректное завершение по Ctrl+C.
 	ctx, stop := signal.NotifyContext(
 		context.Background(),
 		os.Interrupt,
 	)
 	defer stop()
 
+	// Подключаемся к PostgreSQL.
 	pool, err := pgxpool.New(ctx, databaseURL)
 	if err != nil {
-		log.Fatalf("failed to create pool: %v", err)
+		return fmt.Errorf("create PostgreSQL pool: %w", err)
 	}
 	defer pool.Close()
 
-	// На всякий случай проверяем подключение к PostgreSQL
 	if err := pool.Ping(ctx); err != nil {
-		log.Fatalf("failed to connect to PostgreSQL: %v", err)
+		return fmt.Errorf("connect to PostgreSQL: %w", err)
 	}
 
-	log.Println("PostgreSQL connection established")
+	slog.Info(
+		"PostgreSQL connected",
+		"database", pool.Config().ConnConfig.Database,
+	)
 
 	store := storage.NewPostgresStorage(pool)
 
-	// Пока разрешаем только локальные подключения
+	// Пока разрешаем только локальные подключения.
 	lis, err := net.Listen("tcp", listenAddr)
 	if err != nil {
-		log.Fatalf("failed to listen: %v", err)
+		return fmt.Errorf("listen: %w", err)
 	}
+	defer lis.Close()
 
+	// Настраиваем TLS.
 	tlsCredentials, err := credentials.NewServerTLSFromFile(
 		tlsCertPath,
 		tlsKeyPath,
 	)
 	if err != nil {
-		log.Fatalf("couldn't read certs: %v", err)
+		return fmt.Errorf("load TLS credentials: %w", err)
 	}
 
-	authenticator, err := auth.NewAuthenticator(auth.DefaultTokenHashDir)
+	// Настраиваем аутентификацию.
+	authenticator, err := auth.NewAuthenticator(
+		auth.DefaultTokenHashDir,
+	)
 	if err != nil {
-		log.Fatalf("create authenticator: %v", err)
+		return fmt.Errorf("create authenticator: %w", err)
 	}
-	go authenticator.Run(ctx, tokenReloadInterval)
 
+	// Создаём gRPC-сервер.
 	grpcServer := grpc.NewServer(
 		grpc.Creds(tlsCredentials),
 		grpc.UnaryInterceptor(
 			authenticator.UnaryInterceptor,
 		),
 	)
-	log.Println("TLS is ON")
-	log.Println("Crawler authentication is ON")
 
 	wordCountServer := server.New(store, leaseSeconds)
 
@@ -94,16 +126,48 @@ func main() {
 		wordCountServer,
 	)
 
+	go authenticator.Run(ctx, tokenReloadInterval)
+
+	// Корректное завершение gRPC-сервера.
+	shutdownDone := make(chan struct{})
+
 	go func() {
+		defer close(shutdownDone)
+
 		<-ctx.Done()
-		log.Println("stopping gRPC server...")
+
+		slog.Info("stopping gRPC server")
+
 		grpcServer.GracefulStop()
 	}()
 
-	// Говорим, что сервер запущен
-	log.Printf("gRPC server listening on %s", listenAddr)
+	slog.Info(
+		"gRPC server started",
+		"address", listenAddr,
+		"tls", true,
+		"authentication", true,
+		"lease_duration", time.Duration(leaseSeconds)*time.Second,
+		"token_reload_interval", tokenReloadInterval,
+		"log_level", *logLevel,
+	)
 
-	if err := grpcServer.Serve(lis); err != nil {
-		log.Fatalf("gRPC server failed: %v", err)
+	start := time.Now()
+
+	err = grpcServer.Serve(lis)
+
+	// Останавливаем фоновые операции и дожидаемся
+	// завершения GracefulStop().
+	stop()
+	<-shutdownDone
+
+	if err != nil && !errors.Is(err, grpc.ErrServerStopped) {
+		return fmt.Errorf("serve gRPC: %w", err)
 	}
+
+	slog.Info(
+		"gRPC server stopped",
+		"uptime", time.Since(start).Round(time.Second),
+	)
+
+	return nil
 }

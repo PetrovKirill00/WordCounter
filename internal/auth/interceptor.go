@@ -2,6 +2,7 @@ package auth
 
 import (
 	"context"
+	"log/slog"
 	"strings"
 
 	"google.golang.org/grpc"
@@ -20,10 +21,22 @@ func (a *Authenticator) UnaryInterceptor(
 	info *grpc.UnaryServerInfo,
 	handler grpc.UnaryHandler,
 ) (any, error) {
+	reject := func(
+		code codes.Code,
+		reason string,
+	) (any, error) {
+		slog.Warn(
+			"authentication rejected",
+			"reason", reason,
+		)
+
+		return nil, status.Error(code, reason)
+	}
+
 	// 1. Получаем metadata входящего RPC.
 	md, ok := metadata.FromIncomingContext(ctx)
 	if !ok {
-		return nil, status.Error(
+		return reject(
 			codes.Unauthenticated,
 			"missing metadata",
 		)
@@ -33,7 +46,7 @@ func (a *Authenticator) UnaryInterceptor(
 	values := md.Get(authorizationKey)
 
 	if len(values) != 1 {
-		return nil, status.Error(
+		return reject(
 			codes.Unauthenticated,
 			"invalid authorization metadata",
 		)
@@ -46,7 +59,7 @@ func (a *Authenticator) UnaryInterceptor(
 	)
 
 	if !ok || token == "" {
-		return nil, status.Error(
+		return reject(
 			codes.Unauthenticated,
 			"invalid authorization format",
 		)
@@ -55,7 +68,7 @@ func (a *Authenticator) UnaryInterceptor(
 	// 4. Получаем CrawlerID из protobuf-запроса.
 	crawlerReq, ok := req.(crawlerRequest)
 	if !ok {
-		return nil, status.Error(
+		return reject(
 			codes.PermissionDenied,
 			"unsupported request type",
 		)
@@ -65,6 +78,18 @@ func (a *Authenticator) UnaryInterceptor(
 
 	// 5. Проверяем токен.
 	if !a.Authenticate(crawlerID, token) {
+		loggedID := crawlerID
+
+		if !crawlerIDPattern.MatchString(crawlerID) {
+			loggedID = "<invalid>"
+		}
+
+		slog.Warn(
+			"authentication rejected",
+			"claimed_crawler_id", loggedID,
+			"reason", "invalid crawler credentials",
+		)
+
 		return nil, status.Error(
 			codes.Unauthenticated,
 			"invalid crawler credentials",

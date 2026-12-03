@@ -334,9 +334,8 @@ func TestSubmitResultIntegration(t *testing.T) {
 		},
 	)
 
-	// Повтроная отправка должна быть отклонена
-	if !errors.Is(err, ErrSubmitLeaseNotActive) {
-		t.Fatalf("expected ErrSubmitLeaseNotActive, got %v", err)
+	if err != nil {
+		t.Fatalf("duplicate submission failed: %v", err)
 	}
 
 	// 6. Убеждаемся, что слова не посчитались дважды
