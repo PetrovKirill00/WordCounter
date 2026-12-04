@@ -59,3 +59,43 @@ jobs:
 
       - name: Run tests
         run: go test ./... -count=1 -short -v
+  publish-crawler:
+    needs: build-and-test
+
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    permissions:
+      contents: read
+      packages: write
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v4
+
+      - name: Log in to GHCR
+        uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and publish crawler image
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          file: Dockerfile.crawler
+          platforms: linux/amd64
+          push: true
+          tags: |
+            ghcr.io/petrovkirill00/wordcount-crawler:dev
+            ghcr.io/petrovkirill00/wordcount-crawler:sha-${{ github.sha }}
+          labels: |
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
