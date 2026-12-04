@@ -2,6 +2,7 @@ package crawler
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -11,6 +12,8 @@ import (
 
 	"github.com/temoto/robotstxt"
 )
+
+var errCachedRobotsLoad = errors.New("cached robots load error")
 
 type RobotsEntry struct {
 	group     *robotstxt.Group
@@ -93,15 +96,15 @@ func (r *RobotsCache) loadRobots(
 
 	default:
 		return RobotsEntry{
-			expiresAt: retryAfterAt(
-				time.Now(),
-				resp.Header.Get("Retry-After"),
-				robotsErrorTTL,
-			),
-		}, fmt.Errorf(
-			"unexpected robots HTTP status: %d",
-			resp.StatusCode,
-		)
+				expiresAt: retryAfterAt(
+					time.Now(),
+					resp.Header.Get("Retry-After"),
+					robotsErrorTTL,
+				),
+			}, fmt.Errorf(
+				"unexpected robots HTTP status: %d",
+				resp.StatusCode,
+			)
 	}
 
 	// 5. Читаем содержимое с ограничением размера.
@@ -154,7 +157,15 @@ func (r *RobotsCache) getGroup(
 	entry, ok := r.entries[origin]
 
 	if ok && time.Now().Before(entry.expiresAt) {
-		return entry.group, entry.loadErr
+		if entry.loadErr != nil {
+			return nil, fmt.Errorf(
+				"%w: %w",
+				errCachedRobotsLoad,
+				entry.loadErr,
+			)
+		}
+
+		return entry.group, nil
 	}
 
 	if !ok && len(r.entries) >= maxRobotsEntries {
@@ -314,4 +325,14 @@ func (r *RobotsCache) prune() {
 			delete(r.entries, origin)
 		}
 	}
+}
+
+// OriginAvailability откладывает обход до истечения закешированной
+// ошибки загрузки robots.txt. Сетевые запросы здесь не выполняются.
+func (r *RobotsCache) OriginAvailability(origin string) (time.Duration, bool) {
+	entry := r.entries[origin]
+	if entry.loadErr != nil {
+		return max(0, time.Until(entry.expiresAt)), false
+	}
+	return 0, false
 }

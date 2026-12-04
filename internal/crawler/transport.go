@@ -2,6 +2,7 @@ package crawler
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -12,10 +13,13 @@ import (
 	"golang.org/x/time/rate"
 )
 
+var errSiteWaitTooLong = errors.New("site wait is too long")
+
 type SiteRateState struct {
 	crawlDelay  time.Duration
 	lastRequest time.Time
 	retryAt     time.Time
+	blocked     bool
 }
 
 type RateLimitedTransport struct {
@@ -136,6 +140,16 @@ func (t *RateLimitedTransport) RoundTrip(
 
 	// 6. Учитываем временный запрет на обращения к origin.
 	switch resp.StatusCode {
+	case http.StatusForbidden:
+		state := t.sites[origin]
+		state.blocked = true
+		t.sites[origin] = state
+
+		slog.Warn(
+			"origin blocked until restart",
+			"origin", origin,
+			"status", resp.StatusCode,
+		)
 	case http.StatusTooManyRequests, http.StatusServiceUnavailable:
 		retryAt := retryAfterAt(
 			time.Now(),
@@ -193,6 +207,13 @@ func (t *RateLimitedTransport) waitForSite(
 		return err
 	}
 
+	if t.sites[origin].blocked {
+		return fmt.Errorf(
+			"origin %q is blocked until restart",
+			origin,
+		)
+	}
+
 	wait := t.siteWait(origin)
 
 	if wait <= 0 {
@@ -238,13 +259,18 @@ func (t *RateLimitedTransport) WaitForURL(
 
 	if wait > maxPreAcquireWait {
 		return fmt.Errorf(
-			"site wait for %q is too long: %v",
+			"%w: origin=%q, wait=%v",
+			errSiteWaitTooLong,
 			origin,
 			wait,
 		)
 	}
 
-	return t.waitForSite(ctx, origin)
+	if err := t.waitForSite(ctx, origin); err != nil {
+		return err
+	}
+
+	return t.WaitForRequestBudget(ctx)
 }
 
 // pruneSites удаляет устаревшие записи сайтов,
@@ -253,6 +279,11 @@ func (t *RateLimitedTransport) pruneSites() {
 	now := time.Now()
 
 	for origin, state := range t.sites {
+
+		if state.blocked {
+			continue
+		}
+
 		if state.crawlDelay > 0 {
 			continue
 		}
@@ -287,4 +318,47 @@ func (t *RateLimitedTransport) checkSiteCapacity(
 	}
 
 	return nil
+}
+
+// IsOriginBlocked проверяет, запрещены ли
+// обращения к origin до перезапуска crawler.
+func (t *RateLimitedTransport) IsOriginBlocked(
+	rawURL string,
+) bool {
+	u, err := url.Parse(rawURL)
+	if err != nil {
+		return false
+	}
+
+	return t.sites[urlOrigin(u)].blocked
+}
+
+// WaitForRequestBudget ожидает завершения контекста,
+// если до его deadline Rate Limiter уже не сможет
+// разрешить ни одного HTTP-запроса.
+func (t *RateLimitedTransport) WaitForRequestBudget(
+	ctx context.Context,
+) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+
+	deadline, ok := ctx.Deadline()
+	if !ok {
+		return nil
+	}
+
+	if t.limiter.TokensAt(deadline) < 1 {
+		<-ctx.Done()
+		return ctx.Err()
+	}
+
+	return nil
+}
+
+// OriginAvailability сообщает о состоянии origin без ожидания и I/O.
+// origin должен совпадать с ключом, полученным через urlOrigin.
+// Глобальный Rate Limiter здесь не учитывается: он действует для всех origin.
+func (t *RateLimitedTransport) OriginAvailability(origin string) (time.Duration, bool) {
+	return t.siteWait(origin), t.sites[origin].blocked
 }

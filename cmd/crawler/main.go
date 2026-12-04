@@ -22,12 +22,13 @@ import (
 )
 
 const (
-	defaultServerAddr   = "127.0.0.1:50051"
-	defaultTLSCert      = "certs/server.crt"
-	defaultMaxFrontier  = 10000
-	defaultMaxSeen      = 100000
-	defaultSeedEndpoint = "https://en.wikipedia.org/w/api.php"
-	defaultUserAgent    = "WordCount kosyanip@gmail.com"
+	defaultServerAddr       = "127.0.0.1:50051"
+	defaultTLSCert          = "certs/server.crt"
+	defaultMaxFrontier      = 10000
+	defaultMaxURLsPerOrigin = 100
+	defaultMaxSeen          = 100000
+	defaultSeedEndpoint     = "https://en.wikipedia.org/w/api.php"
+	defaultUserAgent        = "WordCount kosyanip@gmail.com"
 
 	defaultHTTPRequestInterval = 5 * time.Second
 	defaultMaxPages            = 0
@@ -80,6 +81,7 @@ func run() error {
 	tlsCert := flag.String("tls-cert", defaultTLSCert, "tls certificate")
 
 	maxFrontier := flag.Int("max-frontier", defaultMaxFrontier, "maximum frontier size")
+	maxURLsPerOrigin := flag.Int("max-urls-per-origin", defaultMaxURLsPerOrigin, "maximum queued URLs per origin")
 	maxSeen := flag.Int("max-seen", defaultMaxSeen, "hashset size")
 
 	seedEndpoint := flag.String("seed-endpoint", defaultSeedEndpoint, "seed provider")
@@ -115,6 +117,9 @@ func run() error {
 		return errors.New("token file must be specified")
 	}
 
+	if *maxURLsPerOrigin <= 0 {
+		return errors.New("max-urls-per-origin must be positive")
+	}
 	if *maxPages < 0 {
 		return errors.New("max-pages must not be negative")
 	}
@@ -144,10 +149,11 @@ func run() error {
 	}
 
 	config := crawler.Config{
-		CrawlerID:   *id,
-		MaxFrontier: *maxFrontier,
-		MaxSeen:     *maxSeen,
-		MaxPages:    *maxPages,
+		CrawlerID:        *id,
+		MaxFrontier:      *maxFrontier,
+		MaxURLsPerOrigin: *maxURLsPerOrigin,
+		MaxSeen:          *maxSeen,
+		MaxPages:         *maxPages,
 	}
 
 	cred, err := credentials.NewClientTLSFromFile(
@@ -237,6 +243,7 @@ func run() error {
 		"max_duration", *maxDuration,
 		"request_delay", *requestDelay,
 		"max_frontier", *maxFrontier,
+		"max_urls_per_origin", *maxURLsPerOrigin,
 		"max_seen", *maxSeen,
 		"log_level", *logLevel,
 	)

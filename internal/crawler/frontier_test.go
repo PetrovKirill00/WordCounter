@@ -5,154 +5,104 @@ import (
 	"testing"
 )
 
-func newTestCrawler(maxFrontier int) *Crawler {
-	return New(
-		Config{
-			MaxFrontier: maxFrontier,
-			MaxSeen:     100,
-		},
-		nil,
-		nil,
-		nil,
-		nil,
+const (
+	frontierA = "https://a.example.test"
+	frontierB = "https://b.example.test"
+	frontierC = "https://c.example.test"
+)
+
+func pushFrontierURLs(t *testing.T, f *Frontier, urls ...string) {
+	t.Helper()
+	for _, rawURL := range urls {
+		if !f.Push(rawURL) {
+			t.Fatalf("Push(%q) unexpectedly rejected", rawURL)
+		}
+	}
+}
+
+func assertFrontierOrder(t *testing.T, f *Frontier, want ...string) {
+	t.Helper()
+	if f.Len() != len(want) {
+		t.Fatalf("frontier size = %d, want %d", f.Len(), len(want))
+	}
+	var got []string
+	for range want {
+		rawURL, ok := f.Pop()
+		if !ok {
+			t.Fatal("unexpected empty frontier")
+		}
+		got = append(got, rawURL)
+	}
+	if !slices.Equal(got, want) {
+		t.Fatalf("pop order = %q, want %q", got, want)
+	}
+	if rawURL, ok := f.Pop(); rawURL != "" || ok {
+		t.Fatalf("empty Pop = (%q, %v)", rawURL, ok)
+	}
+	if f.Len() != 0 || len(f.queues) != 0 || len(f.origins) != 0 || len(f.pending) != 0 {
+		t.Fatalf("frontier retains entries after drain: %+v", f)
+	}
+}
+
+func TestFrontierRoundRobin(t *testing.T) {
+	f := newFrontier(10, 5)
+	pushFrontierURLs(t, f,
+		frontierA+"/1", frontierA+"/2", frontierA+"/3",
+		frontierB+"/1", frontierB+"/2", frontierC+"/1",
+	)
+	assertFrontierOrder(t, f,
+		frontierA+"/1", frontierB+"/1", frontierC+"/1",
+		frontierA+"/2", frontierB+"/2", frontierA+"/3",
 	)
 }
 
-// Проверка порядка LIFO
-func TestFrontierLIFO(t *testing.T) {
-	c := newTestCrawler(3)
-
-	c.enqueue("A")
-	c.enqueue("B")
-	c.enqueue("C")
-
-	url, ok := c.popNewest()
-	if url != "C" || !ok {
-		t.Fatalf("first pop expected %q got %q", "C", url)
+func TestFrontierReplenish(t *testing.T) {
+	f := newFrontier(10, 5)
+	pushFrontierURLs(t, f, frontierA+"/1", frontierB+"/1", frontierB+"/2")
+	if got, ok := f.Pop(); !ok || got != frontierA+"/1" {
+		t.Fatalf("first Pop = (%q, %v)", got, ok)
 	}
-	url, ok = c.popNewest()
-	if url != "B" || !ok {
-		t.Fatalf("second pop expected %q got %q", "B", url)
-	}
-	url, ok = c.popNewest()
-	if url != "A" || !ok {
-		t.Fatalf("third pop expected %q got %q", "A", url)
-	}
-	url, ok = c.popNewest()
-	if url != "" || ok {
-		t.Fatalf("last pop expected %q got %q", "", url)
-	}
+	// A уже не находится в списке origin. Новые ссылки ставят его в конец.
+	pushFrontierURLs(t, f, frontierA+"/2", frontierB+"/3", frontierC+"/1")
+	assertFrontierOrder(t, f, frontierB+"/1", frontierA+"/2", frontierC+"/1", frontierB+"/2", frontierB+"/3")
+	// После полного опустошения frontier можно снова использовать.
+	pushFrontierURLs(t, f, frontierA+"/3")
+	assertFrontierOrder(t, f, frontierA+"/3")
 }
 
-func TestFrontierOverflow(t *testing.T) {
-	c := newTestCrawler(3)
-
-	c.enqueue("A")
-	c.enqueue("B")
-	c.enqueue("C")
-	c.enqueue("D")
-
-	if len(c.frontier) != 3 {
-		t.Fatalf("length error expected 3 got %d", len(c.frontier))
+func TestFrontierLimits(t *testing.T) {
+	f := newFrontier(3, 2)
+	pushFrontierURLs(t, f, frontierA+"/1", frontierA+"/2")
+	if f.Push(frontierA + "/3") {
+		t.Fatal("per-origin limit exceeded")
 	}
-
-	// Проверяем, что удалился именно A
-	foundA := false
-	for _, s := range c.frontier {
-		if s == "A" {
-			foundA = true
-		}
+	pushFrontierURLs(t, f, frontierB+"/1")
+	if f.Push(frontierC + "/1") {
+		t.Fatal("global limit exceeded")
 	}
-	if foundA {
-		t.Fatal("A was not removed")
+	if f.Len() != 3 {
+		t.Fatalf("frontier size = %d, want 3", f.Len())
 	}
-
-	got := make([]string, 0)
-	for range 3 {
-		elem, _ := c.popNewest()
-		got = append(got, elem)
+	if got, ok := f.Pop(); !ok || got != frontierA+"/1" {
+		t.Fatalf("first Pop = (%q, %v)", got, ok)
 	}
-	want := []string{"D", "C", "B"}
-	if !slices.Equal(got, want) {
-		t.Fatalf("expected %q, got %q", want, got)
-	}
-	if len(c.frontier) != 0 {
-		t.Fatal("frontier is not empty")
-	}
+	pushFrontierURLs(t, f, frontierA+"/3")
+	assertFrontierOrder(t, f, frontierB+"/1", frontierA+"/2", frontierA+"/3")
 }
 
-// Проверка защиты от дубликатов
-// Проверка защиты от дубликатов.
-func TestFrontierDuplicates(t *testing.T) {
-	c := newTestCrawler(3)
-
-	c.enqueue("A")
-	c.enqueue("A")
-	c.enqueue("B")
-	c.enqueue("A")
-
-	if len(c.frontier) != 2 {
-		t.Fatalf("frontier length = %d, want 2", len(c.frontier))
-	}
-
-	expected := []string{"B", "A"}
-
-	for i, want := range expected {
-		got, ok := c.popNewest()
-
-		if got != want || !ok {
-			t.Fatalf(
-				"pop #%d: got (%q, %v), want (%q, true)",
-				i+1, got, ok, want,
-			)
+func TestFrontierDuplicatesAndInvalidURLs(t *testing.T) {
+	f := newFrontier(10, 5)
+	pushFrontierURLs(t, f, frontierA+"/1")
+	for _, rawURL := range []string{frontierA + "/1", "", "/relative", "ftp://example.test/a", "https://[broken"} {
+		if f.Push(rawURL) {
+			t.Fatalf("unexpected acceptance of %q", rawURL)
 		}
 	}
-
-	got, ok := c.popNewest()
-
-	if got != "" || ok {
-		t.Fatalf("expected empty frontier, got (%q, %v)", got, ok)
-	}
+	assertFrontierOrder(t, f, frontierA+"/1")
 }
 
-// Проверка очистки seen при достижении MaxSeen.
-func TestFrontierSeenReset(t *testing.T) {
-	c := newTestCrawler(10)
-	c.config.MaxSeen = 3
-
-	c.enqueue("A")
-	c.enqueue("B")
-	c.enqueue("C")
-
-	// Проверяем размер seen до очистки.
-	if len(c.seen) != 3 {
-		t.Fatalf("seen length: expected 3, got %d", len(c.seen))
-	}
-
-	c.enqueue("D")
-
-	// Проверяем размер seen после очистки.
-	if len(c.seen) != 1 {
-		t.Fatalf("seen length: expected 1, got %d", len(c.seen))
-	}
-
-	// Проверяем наличие нового URL.
-	if _, ok := c.seen["D"]; !ok {
-		t.Fatal("D is missing from seen")
-	}
-
-	// Проверяем отсутствие старых URL.
-	for _, url := range []string{"A", "B", "C"} {
-		if _, ok := c.seen[url]; ok {
-			t.Fatalf("%q was not removed from seen", url)
-		}
-	}
-
-	// Проверяем, что frontier остался неизменным
-	// за исключением добавления нового URL.
-	want := []string{"A", "B", "C", "D"}
-
-	if !slices.Equal(c.frontier, want) {
-		t.Fatalf("frontier: expected %q, got %q", want, c.frontier)
-	}
+func TestFrontierOriginIncludesSchemeAndPort(t *testing.T) {
+	f := newFrontier(3, 1)
+	pushFrontierURLs(t, f, "https://example.test/1", "http://example.test/1", "https://example.test:8443/1")
+	assertFrontierOrder(t, f, "https://example.test/1", "http://example.test/1", "https://example.test:8443/1")
 }

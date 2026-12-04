@@ -15,9 +15,10 @@ type Config struct {
 	CrawlerID string
 	Token     string
 
-	MaxFrontier int
-	MaxSeen     int
-	MaxPages    int
+	MaxFrontier      int
+	MaxURLsPerOrigin int // 0 uses the default
+	MaxSeen          int
+	MaxPages         int
 }
 
 type RobotsChecker interface {
@@ -27,9 +28,8 @@ type RobotsChecker interface {
 type Crawler struct {
 	config Config
 
-	// Стек, который при переполнении MaxFrontier
-	// выбрасывает старые записи
-	frontier []string
+	// FIFO-очереди по origin с циклическим выбором.
+	frontier *Frontier
 	seen     map[string]struct{}
 
 	// Клиент центрального gRPC-сервера
@@ -47,6 +47,19 @@ type URLWaiter interface {
 	WaitForURL(ctx context.Context, rawURL string) error
 }
 
+type OriginBlockChecker interface {
+	IsOriginBlocked(rawURL string) bool
+}
+
+// OriginStateReader предоставляет планировщику состояние origin без I/O.
+type OriginStateReader interface {
+	OriginAvailability(origin string) (wait time.Duration, blocked bool)
+}
+
+type RequestBudgetWaiter interface {
+	WaitForRequestBudget(ctx context.Context) error
+}
+
 func New(
 	config Config,
 	grpcClient pb.WordCountServiceClient,
@@ -54,9 +67,12 @@ func New(
 	seedProvider SeedProvider,
 	robots RobotsChecker,
 ) *Crawler {
+	if config.MaxURLsPerOrigin == 0 {
+		config.MaxURLsPerOrigin = defaultMaxURLsPerOrigin
+	}
 	return &Crawler{
 		config:       config,
-		frontier:     make([]string, 0),
+		frontier:     newFrontier(config.MaxFrontier, config.MaxURLsPerOrigin),
 		seen:         make(map[string]struct{}),
 		grpcClient:   grpcClient,
 		httpClient:   httpClient,
@@ -76,6 +92,9 @@ func (c *Crawler) Run(ctx context.Context) error {
 	}
 	if c.config.MaxFrontier <= 0 {
 		return errors.New("MaxFrontier must be positive")
+	}
+	if c.config.MaxURLsPerOrigin <= 0 {
+		return errors.New("MaxURLsPerOrigin must be positive")
 	}
 	if c.config.MaxSeen <= 0 {
 		return errors.New("MaxSeen must be positive")
@@ -117,8 +136,16 @@ func (c *Crawler) Run(ctx context.Context) error {
 			return nil
 		}
 
+		// Проверяем, возможны ли ещё HTTP-запросы
+		// до окончания общего времени обхода.
+		if waiter, ok := c.httpClient.Transport.(RequestBudgetWaiter); ok {
+			if err := waiter.WaitForRequestBudget(ctx); err != nil {
+				return err
+			}
+		}
+
 		// Если frontier пуст, получаем новый SeedURL.
-		if len(c.frontier) == 0 {
+		if c.frontier.Len() == 0 {
 			newSeed, err := c.seedProvider.NextSeed(ctx)
 			if err != nil {
 				if ctx.Err() != nil {
@@ -146,7 +173,7 @@ func (c *Crawler) Run(ctx context.Context) error {
 			c.enqueue(newSeed)
 
 			// SeedURL мог уже присутствовать в seen.
-			if len(c.frontier) == 0 {
+			if c.frontier.Len() == 0 {
 				select {
 				case <-ctx.Done():
 					return ctx.Err()
@@ -156,9 +183,21 @@ func (c *Crawler) Run(ctx context.Context) error {
 			}
 		}
 
-		// Извлекаем самый свежий URL.
-		curURL, ok := c.popNewest()
+		// Выбираем готовый origin; отложенные URL не извлекаем.
+		curURL, ok, wait := c.frontier.PopReady(c.originAvailability)
 		if !ok {
+			if wait > 0 {
+				slog.Debug("all origins deferred", "wait", wait.Round(time.Millisecond))
+				timer := time.NewTimer(wait)
+				select {
+				case <-ctx.Done():
+					timer.Stop()
+					return ctx.Err()
+				case <-timer.C:
+				}
+			}
+			// Если все очереди были заблокированы, на следующей
+			// итерации получим новый seed. Иначе повторим выбор origin.
 			continue
 		}
 
@@ -171,11 +210,26 @@ func (c *Crawler) Run(ctx context.Context) error {
 				return ctx.Err()
 			}
 
+			// Ожидаемые пропуски страниц.
+			if errors.Is(err, errSiteWaitTooLong) ||
+				errors.Is(err, errCachedRobotsLoad) {
+
+				slog.Debug(
+					"page skipped",
+					"url", curURL,
+					"error", err,
+				)
+
+				continue
+			}
+
+			// Остальные ошибки обработки страницы.
 			slog.Warn(
 				"page processing failed",
 				"url", curURL,
 				"error", err,
 			)
+
 			continue
 		}
 
@@ -194,6 +248,18 @@ func (c *Crawler) processURL(
 	rawURL string,
 ) ([]string, error) {
 	start := time.Now()
+
+	if checker, ok := c.httpClient.Transport.(OriginBlockChecker); ok {
+		if checker.IsOriginBlocked(rawURL) {
+			slog.Debug(
+				"URL skipped: origin blocked",
+				"url", rawURL,
+			)
+
+			return nil, nil
+		}
+	}
+
 	// Проверяем правила robots.txt.
 	allowed, err := c.robots.Allowed(ctx, rawURL)
 	if err != nil {
@@ -304,41 +370,47 @@ func (c *Crawler) processURL(
 	return links, nil
 }
 
-// enqueue добавляет новый URL в конец очереди
-func (c *Crawler) enqueue(url string) {
-	// Проверить, есть ли URL в seen.
-	if _, ok := c.seen[url]; ok {
+// enqueue добавляет URL, если он ещё не был обнаружен и есть место.
+// Отклонённые frontier ссылки не попадают в seen.
+func (c *Crawler) enqueue(rawURL string) {
+	// Не занимаем frontier ссылками на уже заблокированный origin.
+	if c.httpClient != nil {
+		if checker, ok := c.httpClient.Transport.(OriginBlockChecker); ok && checker.IsOriginBlocked(rawURL) {
+			return
+		}
+	}
+	if _, ok := c.seen[rawURL]; ok {
+		return
+	}
+	if !c.frontier.Push(rawURL) {
 		return
 	}
 	if len(c.seen) >= c.config.MaxSeen {
-		// Если seen переполнен — очистить его.
-		slog.Debug(
-			"seen reset",
-			"size", len(c.seen),
-		)
+		slog.Debug("seen reset", "size", len(c.seen))
 		clear(c.seen)
 	}
-	// 4. Добавить URL в seen.
-	c.seen[url] = struct{}{}
-	// 5. Добавить URL в конец frontier.
-	c.frontier = append(c.frontier, url)
-	// 6. Если frontier превышает MaxFrontier:
-	//    удалить самый старый URL из начала.
-	if len(c.frontier) > c.config.MaxFrontier {
-		c.frontier = c.frontier[1:]
-	}
+	c.seen[rawURL] = struct{}{}
 }
 
-// popNewest извлекает самый новый URL.
-// bool показывает, удалось ли извлечь элемент.
-func (c *Crawler) popNewest() (string, bool) {
-	if len(c.frontier) == 0 {
-		return "", false
+// originAvailability объединяет независимые ограничения транспорта
+// и кеша robots.txt. Состояние хранится в них, а не во Frontier.
+func (c *Crawler) originAvailability(origin string) (time.Duration, bool) {
+	var wait time.Duration
+	if checker, ok := c.httpClient.Transport.(OriginStateReader); ok {
+		delay, blocked := checker.OriginAvailability(origin)
+		if blocked {
+			return 0, true
+		}
+		wait = delay
+	} else if checker, ok := c.httpClient.Transport.(OriginBlockChecker); ok && checker.IsOriginBlocked(origin) {
+		return 0, true
 	}
-	// Получить последний элемент.
-	last := c.frontier[len(c.frontier)-1]
-	// Удалить его из frontier.
-	c.frontier = c.frontier[:len(c.frontier)-1]
-
-	return last, true
+	if checker, ok := c.robots.(OriginStateReader); ok {
+		delay, blocked := checker.OriginAvailability(origin)
+		if blocked {
+			return 0, true
+		}
+		wait = max(wait, delay)
+	}
+	return wait, false
 }

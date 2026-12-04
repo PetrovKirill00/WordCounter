@@ -48,11 +48,12 @@ func newRunTestCrawler(t *testing.T) (*Crawler, *fakeGRPCClient) {
 	}
 	c := &Crawler{
 		config: Config{
-			CrawlerID:   "test-crawler",
-			MaxFrontier: 100,
-			MaxSeen:     100,
+			CrawlerID:        "test-crawler",
+			MaxFrontier:      100,
+			MaxURLsPerOrigin: defaultMaxURLsPerOrigin,
+			MaxSeen:          100,
 		},
-		frontier:   make([]string, 0),
+		frontier:   newFrontier(100, defaultMaxURLsPerOrigin),
 		seen:       make(map[string]struct{}),
 		grpcClient: client,
 		httpClient: &http.Client{Transport: runTestTransportFunc(
@@ -186,6 +187,7 @@ func TestRunInvalidConfig(t *testing.T) {
 		{"empty crawler ID", func(c *Crawler) { c.config.CrawlerID = "" }, "crawler ID is empty"},
 		{"zero MaxFrontier", func(c *Crawler) { c.config.MaxFrontier = 0 }, "MaxFrontier must be positive"},
 		{"negative MaxFrontier", func(c *Crawler) { c.config.MaxFrontier = -1 }, "MaxFrontier must be positive"},
+		{"negative MaxURLsPerOrigin", func(c *Crawler) { c.config.MaxURLsPerOrigin = -1 }, "MaxURLsPerOrigin must be positive"},
 		{"zero MaxSeen", func(c *Crawler) { c.config.MaxSeen = 0 }, "MaxSeen must be positive"},
 		{"negative MaxSeen", func(c *Crawler) { c.config.MaxSeen = -1 }, "MaxSeen must be positive"},
 	}
@@ -237,8 +239,8 @@ func TestRunCanceledContext(t *testing.T) {
 	c.enqueue(runTestBaseURL + "/a")
 	assertRunTestCanceled(t, c, ctx)
 	assertRunTestURLs(t, client, nil, nil, nil, nil)
-	if len(c.frontier) != 1 {
-		t.Errorf("frontier size = %d, want 1", len(c.frontier))
+	if c.frontier.Len() != 1 {
+		t.Errorf("frontier size = %d, want 1", c.frontier.Len())
 	}
 }
 
@@ -248,7 +250,7 @@ func TestRunTraversal(t *testing.T) {
 	defer cancel()
 
 	// A -> B, C; C -> D, A; D -> B; B -> A.
-	// LIFO даёт A, C, D, B. Циклы и повторные ссылки не обходятся дважды.
+	// FIFO внутри одного origin даёт A, B, C, D. Циклы и повторные ссылки не обходятся дважды.
 	calls := setRunTestSeeds(c, cancel, runTestSeedReply{url: runTestBaseURL + "/a"})
 	requests := setRunTestPages(t, c, map[string]runTestPage{
 		"/a": {body: `<html><body><a href="/b">B</a><a href="/c">C</a><a href="/c#top">C</a></body></html>`},
@@ -258,13 +260,13 @@ func TestRunTraversal(t *testing.T) {
 	})
 
 	assertRunTestCanceled(t, c, ctx)
-	want := runTestURLs("/a", "/c", "/d", "/b")
+	want := runTestURLs("/a", "/b", "/c", "/d")
 	assertRunTestURLs(t, client, *requests, want, want, want)
 	if *calls != 2 {
 		t.Errorf("NextSeed calls = %d, want 2", *calls)
 	}
-	if len(c.frontier) != 0 || len(c.seen) != 4 {
-		t.Errorf("frontier size = %d, seen size = %d; want 0 and 4", len(c.frontier), len(c.seen))
+	if c.frontier.Len() != 0 || len(c.seen) != 4 {
+		t.Errorf("frontier size = %d, seen size = %d; want 0 and 4", c.frontier.Len(), len(c.seen))
 	}
 	if len(client.submitRequests) > 0 {
 		wantCounts := map[string]int64{"b": 1, "c": 2}
@@ -300,7 +302,7 @@ func TestRunProcessError(t *testing.T) {
 	defer cancel()
 	calls := setRunTestSeeds(c, cancel, runTestSeedReply{url: runTestBaseURL + "/start"})
 	requests := setRunTestPages(t, c, map[string]runTestPage{
-		"/start": {body: `<html><body><a href="/good">Good</a><a href="/bad">Bad</a></body></html>`},
+		"/start": {body: `<html><body><a href="/bad">Bad</a><a href="/good">Good</a></body></html>`},
 		"/bad":   {status: http.StatusNotFound},
 		"/good":  {body: `<html><body>Good</body></html>`},
 	})

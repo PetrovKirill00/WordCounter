@@ -43,7 +43,7 @@ func TestRunMaxPages(t *testing.T) {
 			if *calls != 1 {
 				t.Errorf("NextSeed calls = %d, want 1", *calls)
 			}
-			if want := runTestURLs(tt.wantFrontier...); !slices.Equal(c.frontier, want) {
+			if want := runTestURLs(tt.wantFrontier...); !slices.Equal(c.frontier.queues[runTestBaseURL], want) {
 				t.Errorf("frontier = %v, want %v", c.frontier, want)
 			}
 		})
@@ -59,7 +59,7 @@ func TestRunMaxPagesCountsFetchFailure(t *testing.T) {
 
 	calls := setRunTestSeeds(c, cancel, runTestSeedReply{url: runTestBaseURL + "/a"})
 	requests := setRunTestPages(t, c, map[string]runTestPage{
-		"/a":    {body: `<html><body><a href="/good">Good</a><a href="/bad">Bad</a></body></html>`},
+		"/a":    {body: `<html><body><a href="/bad">Bad</a><a href="/good">Good</a></body></html>`},
 		"/bad":  {status: http.StatusNotFound},
 		"/good": {body: `<html><body>Good</body></html>`},
 	})
@@ -72,7 +72,7 @@ func TestRunMaxPagesCountsFetchFailure(t *testing.T) {
 	if *calls != 1 {
 		t.Errorf("NextSeed calls = %d, want 1", *calls)
 	}
-	if want := runTestURLs("/good"); !slices.Equal(c.frontier, want) {
+	if want := runTestURLs("/good"); !slices.Equal(c.frontier.queues[runTestBaseURL], want) {
 		t.Errorf("frontier = %v, want %v", c.frontier, want)
 	}
 }
@@ -93,15 +93,15 @@ func TestRunMaxPagesCountsAcquireSkip(t *testing.T) {
 			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 			defer cancel()
 
-			// LIFO: сначала /first. Второй URL должен остаться в frontier.
-			c.enqueue(runTestBaseURL + "/second")
+			// FIFO: сначала /first. Второй URL должен остаться в frontier.
 			c.enqueue(runTestBaseURL + "/first")
+			c.enqueue(runTestBaseURL + "/second")
 
 			if err := c.Run(ctx); err != nil {
 				t.Fatalf("Run error = %v, want nil", err)
 			}
 			assertRunTestURLs(t, client, nil, runTestURLs("/first"), nil, nil)
-			if want := runTestURLs("/second"); !slices.Equal(c.frontier, want) {
+			if want := runTestURLs("/second"); !slices.Equal(c.frontier.queues[runTestBaseURL], want) {
 				t.Errorf("frontier = %v, want %v", c.frontier, want)
 			}
 		})
@@ -126,8 +126,8 @@ func TestRunMaxPagesCountsRobotsDenied(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
 
-	c.enqueue(runTestBaseURL + "/second")
 	c.enqueue(runTestBaseURL + "/first")
+	c.enqueue(runTestBaseURL + "/second")
 
 	if err := c.Run(ctx); err != nil {
 		t.Fatalf("Run error = %v, want nil", err)
@@ -136,7 +136,7 @@ func TestRunMaxPagesCountsRobotsDenied(t *testing.T) {
 	if want := runTestURLs("/first"); !slices.Equal(robots.checked, want) {
 		t.Errorf("robots checked = %v, want %v", robots.checked, want)
 	}
-	if want := runTestURLs("/second"); !slices.Equal(c.frontier, want) {
+	if want := runTestURLs("/second"); !slices.Equal(c.frontier.queues[runTestBaseURL], want) {
 		t.Errorf("frontier = %v, want %v", c.frontier, want)
 	}
 }

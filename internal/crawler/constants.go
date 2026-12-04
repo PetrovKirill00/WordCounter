@@ -26,7 +26,8 @@ const (
 
 	maxRedirectRequests = 10
 
-	maxPreAcquireWait = 2 * time.Minute
+	maxPreAcquireWait       = 2 * time.Minute
+	defaultMaxURLsPerOrigin = 100
 
 	maxRobotsEntries  = 1000
 	maxTrackedOrigins = 1000
@@ -39,6 +40,4 @@ const (
 
 	submitMaxAttempts       = 3
 	submitRetryInitialDelay = time.Second
-
-	
 )

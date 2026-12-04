@@ -9,7 +9,7 @@ import (
 type Server struct {
 	pb.UnimplementedWordCountServiceServer
 
-	store *storage.PostgresStorage
+	store        *storage.PostgresStorage
 	leaseSeconds int32
 }
 
@@ -21,7 +21,7 @@ func New(
 	leaseSeconds int32,
 ) *Server {
 	return &Server{
-		store: store,
+		store:        store,
 		leaseSeconds: leaseSeconds,
 	}
 }

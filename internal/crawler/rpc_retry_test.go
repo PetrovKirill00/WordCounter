@@ -96,7 +96,7 @@ func TestRunAcquireRetryRecovery(t *testing.T) {
 			t.Fatalf("Run: %v", err)
 		}
 		assertRunTestURLs(t, base, *requests, runTestURLs("/page", "/page", "/page"), runTestURLs("/page"), runTestURLs("/page"))
-		if len(c.frontier) != 1 || c.frontier[0] != runTestBaseURL+"/next" {
+		if c.frontier.Len() != 1 || c.frontier.queues[runTestBaseURL][0] != runTestBaseURL+"/next" {
 			t.Errorf("frontier = %v, want only /next", c.frontier)
 		}
 	})
