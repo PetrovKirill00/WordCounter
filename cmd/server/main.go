@@ -23,10 +23,10 @@ import (
 )
 
 const (
-	databaseURLEnv = "WORDCOUNT_DATABASE_URL"
-	listenAddr     = "127.0.0.1:50051"
-	tlsCertPath    = "certs/server.crt"
-	tlsKeyPath     = "certs/server.key"
+	databaseURLEnv    = "WORDCOUNT_DATABASE_URL"
+	defaultListenAddr = "127.0.0.1:50051"
+	tlsCertPath       = "certs/server.crt"
+	tlsKeyPath        = "certs/server.key"
 
 	tokenReloadInterval       = 5 * time.Second
 	leaseSeconds        int32 = 60
@@ -48,6 +48,12 @@ func run() error {
 		"log-level",
 		"info",
 		"logging level: debug, info, warn, error",
+	)
+
+	listenAddr := flag.String(
+		"listen",
+		defaultListenAddr,
+		"gRPC server listen address",
 	)
 
 	flag.Parse()
@@ -87,8 +93,8 @@ func run() error {
 
 	store := storage.NewPostgresStorage(pool)
 
-	// Пока разрешаем только локальные подключения.
-	lis, err := net.Listen("tcp", listenAddr)
+	// Прослушиваем заданный сетевой адрес.
+	lis, err := net.Listen("tcp", *listenAddr)
 	if err != nil {
 		return fmt.Errorf("listen: %w", err)
 	}
@@ -143,7 +149,7 @@ func run() error {
 
 	slog.Info(
 		"gRPC server started",
-		"address", listenAddr,
+		"address", lis.Addr().String(),
 		"tls", true,
 		"authentication", true,
 		"lease_duration", time.Duration(leaseSeconds)*time.Second,

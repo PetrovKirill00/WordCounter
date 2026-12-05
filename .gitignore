@@ -6,3 +6,5 @@
 /tokens/
 project_dump.txt
 *.patch
+/bin/
+*.log
