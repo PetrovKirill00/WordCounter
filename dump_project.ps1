@@ -10,7 +10,11 @@ $textExtensions = @(
     ".yml",
     ".json",
     ".md",
-    ".gitignore"
+    ".gitignore",
+	".server",
+	".crawler",
+	".ci"
+	".dockerignore"
 )
 
 $excludeDirs = @(

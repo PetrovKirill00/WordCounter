@@ -1,4 +1,3 @@
-
 CREATE TABLE pages (
     url TEXT PRIMARY KEY,
     crawler_id TEXT NOT NULL,

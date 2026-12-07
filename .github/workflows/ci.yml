@@ -89,12 +89,27 @@ jobs:
         uses: docker/build-push-action@v7
         with:
           context: .
-          file: Dockerfile.crawler
+          file: docker/Dockerfile.crawler
           platforms: linux/amd64
           push: true
           tags: |
             ghcr.io/petrovkirill00/wordcount-crawler:dev
             ghcr.io/petrovkirill00/wordcount-crawler:sha-${{ github.sha }}
+          labels: |
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Build and publish server image
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          file: docker/Dockerfile.server
+          platforms: linux/amd64
+          push: true
+          tags: |
+            ghcr.io/petrovkirill00/wordcount-server:dev
+            ghcr.io/petrovkirill00/wordcount-server:sha-${{ github.sha }}
           labels: |
             org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
           cache-from: type=gha

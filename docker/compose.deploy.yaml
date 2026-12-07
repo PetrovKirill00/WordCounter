@@ -1,0 +1,46 @@
+name: wordcount
+services:
+  db:
+    image: postgres:17
+    environment:
+      POSTGRES_DB: word_count
+      POSTGRES_USER: wordcount
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env.local}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - type: bind
+        source: ./migrations/001_init.sql
+        target: /docker-entrypoint-initdb.d/001_init.sql
+        read_only: true
+        bind:
+          create_host_path: false
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "wordcount", "-d", "word_count"]
+      interval: 3s
+      timeout: 3s
+      retries: 30
+
+  server:
+    image: wordcount-server:local
+    platform: linux/amd64
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      WORDCOUNT_DATABASE_URL: "postgresql://wordcount@db:5432/word_count?sslmode=disable"
+      PGPASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env.local}
+      WORDCOUNT_SERVER_IP: ${WORDCOUNT_SERVER_IP:-127.0.0.1}
+    ports:
+      - "${WORDCOUNT_BIND_IP:-127.0.0.1}:50051:50051"
+    volumes:
+      - server_certs:/app/certs
+      - crawler_tokens:/app/tokens
+      - token_hashes:/app/token_hashes
+      - ssh_data:/home/wordcount/.ssh
+
+volumes:
+  postgres_data:
+  server_certs:
+  crawler_tokens:
+  token_hashes:
+  ssh_data:

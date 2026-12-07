@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"sort"
 	"strings"
 	"time"
 
@@ -134,7 +135,9 @@ func (s *PostgresStorage) SubmitResult(
 	leaseID string,
 	wordCounts map[string]int64,
 ) error {
-	// Проверяем полученные данные
+	// Проверяем полученные данные и собираем слова
+	words := make([]string, 0, len(wordCounts))
+
 	for word, count := range wordCounts {
 		if strings.TrimSpace(word) == "" {
 			return fmt.Errorf("%w: empty word", ErrInvalidWordCounts)
@@ -146,12 +149,18 @@ func (s *PostgresStorage) SubmitResult(
 				word,
 			)
 		}
+
+		words = append(words, word)
 	}
+
+	// Сортируем слова, чтобы все транзакции
+	// захватывали блокировки в одинаковом порядке
+	sort.Strings(words)
 
 	// Начинаем транзакцию.
 	// 1. Проверяем, что crawler владеет действующей арендой URL
-	// 2. Пометить страницу обработанной (записать completed_at)
-	// 3. Прибавить полученные количества слов к глобальной статистике word_counts
+	// 2. Помечаем страницу обработанной
+	// 3. Прибавляем количества слов к глобальной статистике
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		return fmt.Errorf("begin transaction: %w", err)
@@ -161,7 +170,8 @@ func (s *PostgresStorage) SubmitResult(
 	// Создаём sqlc-запросы, работающие внутри транзакции
 	qtx := s.queries.WithTx(tx)
 
-	// Проверяем право crawler'а на URL и отмечаем страницу обработанной
+	// Проверяем право crawler'а на URL
+	// и отмечаем страницу обработанной
 	_, err = qtx.CompletePage(
 		ctx,
 		db.CompletePageParams{
@@ -208,8 +218,11 @@ func (s *PostgresStorage) SubmitResult(
 		return fmt.Errorf("complete page: %w", err)
 	}
 
-	// Прибавляем полученные количества к общей статистике
-	for word, count := range wordCounts {
+	// Прибавляем количества к общей статистике
+	// в строго определённом порядке
+	for _, word := range words {
+		count := wordCounts[word]
+
 		err := qtx.AddWordCount(
 			ctx,
 			db.AddWordCountParams{
