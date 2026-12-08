@@ -40,11 +40,6 @@ trap cleanup EXIT
 ssh -fNT -o ControlMaster=yes -o ControlPersist=no -o "ControlPath=$socket" "$target"
 remote_stage=$(ssh -T "${session_options[@]}" "$target" 'bash -se' <<'REMOTE'
 umask 077
-if ! command -v docker >/dev/null; then
-    echo 'Install Docker on the crawler VDS first.' >&2
-    exit 1
-fi
-docker info >/dev/null
 install -d -m 0700 /root/wordcount
 mktemp -d /root/wordcount/.crawler.XXXXXXXX
 REMOTE
@@ -59,7 +54,19 @@ set -euo pipefail
 id=$1
 stage=$2
 destination="/root/wordcount/$id"
+repository=ghcr.io/petrovkirill00/wordcount-crawler
+image="$repository:dev"
 files=$stage
+
+fail() {
+    printf '%s\n' "$*" >&2
+    exit 1
+}
+
+# Serialize Docker installation and container creation on this VDS.
+umask 077
+exec 9>/root/wordcount/.start-crawler.lock
+flock 9
 
 if [[ -e $destination || -L $destination ]]; then
     [[ -d $destination && ! -L $destination ]] || {
@@ -76,10 +83,62 @@ if [[ -e $destination || -L $destination ]]; then
     files=$destination
 fi
 
+if ! command -v docker >/dev/null || ! command -v dockerd >/dev/null; then
+    . /etc/os-release
+    case "${ID:-}" in
+        debian|ubuntu) ;;
+        *) fail "Automatic Docker installation requires Debian or Ubuntu. Found: ${PRETTY_NAME:-unknown}." ;;
+    esac
+
+    export DEBIAN_FRONTEND=noninteractive
+    apt-get update
+    packages=(docker.io ca-certificates)
+    if apt-cache show docker-cli >/dev/null 2>&1; then
+        packages+=(docker-cli)
+    fi
+    apt-get install -y --no-remove "${packages[@]}"
+    systemctl enable --now docker
+fi
+
+unset DOCKER_CONTEXT
+export DOCKER_HOST=unix:///var/run/docker.sock
+if ! docker info >/dev/null 2>&1; then
+    systemctl start docker
+    docker info >/dev/null
+fi
+
+container=$(docker container ls --all --filter "name=^/$id$" --no-trunc --format '{{.ID}}')
+state=
+container_image=
+if [[ -n $container ]]; then
+    details=$(docker container inspect --format '{{.State.Status}} {{.Image}} {{.Config.Image}}' "$container")
+    read -r state container_image image_ref <<< "$details"
+    case "$image_ref" in
+        "$repository":*|"$repository"@sha256:*) ;;
+        *) fail "The name $id is already used by a different image: $image_ref." ;;
+    esac
+
+    case "$state" in
+        running|restarting)
+            printf 'Crawler %s is already %s.\n' "$id" "$state"
+            exit 0
+            ;;
+        paused)
+            docker unpause "$id" >/dev/null
+            printf 'Crawler %s resumed.\n' "$id"
+            exit 0
+            ;;
+        created|exited|dead) ;;
+        *) fail "Crawler $id cannot be started while its state is $state." ;;
+    esac
+fi
+
+docker pull "$image"
+latest_image=$(docker image inspect --format '{{.Id}}' "$image")
+
 chmod 0600 "$files/$id.token"
 chown 65532:65532 "$files/$id.token"
 chmod 0644 "$files/server.crt"
-docker pull ghcr.io/petrovkirill00/wordcount-crawler:dev
 
 if [[ $files == "$stage" ]]; then
     mv -T --no-clobber -- "$stage" "$destination"
@@ -88,6 +147,26 @@ if [[ $files == "$stage" ]]; then
         exit 1
     fi
 fi
-REMOTE
 
-printf 'Crawler image downloaded and credentials ready at %s:/root/wordcount/%s\n' "$host" "$id"
+if [[ $container_image == "$latest_image" && $state != dead ]]; then
+    docker start "$id" >/dev/null
+else
+    if [[ -n $container ]]; then
+        previous="$id-old-${container:0:12}"
+        docker rename "$id" "$previous"
+        printf 'Previous container saved as %s.\n' "$previous"
+    fi
+
+    docker run -d --name "$id" \
+        --mount "type=bind,source=$destination/server.crt,target=/app/credentials/server.crt,readonly" \
+        --mount "type=bind,source=$destination/$id.token,target=/app/credentials/$id.token,readonly" \
+        "$image" >/dev/null
+fi
+
+sleep 1
+if [[ $(docker container inspect --format '{{.State.Running}}' "$id") != true ]]; then
+    docker logs --tail 20 "$id" >&2
+    fail "Crawler $id stopped during launch."
+fi
+printf 'Crawler %s is running. Logs: docker logs -f %s\n' "$id" "$id"
+REMOTE
