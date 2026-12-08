@@ -1,0 +1,12 @@
+1. Вызвать скрипт create_server
+2. Подключиться к серверу по ssh
+3/opt/wordcount/current/start_server.sh. Запустить сервер командой 
+	Также эта команда создаёт БД и сертификаты сервера
+4. Перейти внутрь контейнера командами:
+docker exec -it wordcount-server-1 bash
+cd ./scripts
+6. Создать токен и хеш для нового crawler'а скриптом generate_crawler.sh
+7. Поднять нового crawler'а с помощью скрипта start_crawler.sh
+	Нужно будет ввести id crawler'а и ip адрес где разворачивается crawler.
+8. Чтобы смотреть логи используй:
+docker logs *название образа*

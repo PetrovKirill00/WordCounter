@@ -160,6 +160,9 @@ else
     docker run -d --name "$id" \
         --mount "type=bind,source=$destination/server.crt,target=/app/credentials/server.crt,readonly" \
         --mount "type=bind,source=$destination/$id.token,target=/app/credentials/$id.token,readonly" \
+		--log-driver json-file \
+		--log-opt max-size=10m \
+		--log-opt max-file=3 \
         "$image" >/dev/null
 fi
 
